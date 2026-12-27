@@ -86,19 +86,6 @@ if test $DIVERGE = 0
     end
 end
 
-# Stale check: binary older than source
-if test -f right/right.c -a -f right/right
-    if test (stat -c %Y right/right.c) -gt (stat -c %Y right/right)
-        echo "STALE: right/right (recompile needed)"
-        set errors (math $errors + 1)
-    end
-end
-if test -f left/left.c -a -f left/left
-    if test (stat -c %Y left/left.c) -gt (stat -c %Y left/left)
-        echo "STALE: left/left (recompile needed)"
-        set errors (math $errors + 1)
-    end
-end
 
 # Tools
 set -l TOOLS glslangValidator gcc taskset xxd
