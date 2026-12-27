@@ -136,7 +136,7 @@ echo "compile OK"
 
 # === THRONE ===
 echo "=== THRONE ==="
-cd throne && gcc -O2 -o throne throne.c && ./throne && cd ..
+cd throne && ./throne && cd ..
 cp throne/throne.bin plate_data.bin
 echo "throne OK"
 
