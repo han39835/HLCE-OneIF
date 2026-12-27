@@ -11,6 +11,7 @@
 #   fish PublicBuild.fish --test                   # run both configs, compare 4-byte delta
 #   fish PublicBuild.fish --build-only             # compile only, don't run
 #   fish PublicBuild.fish --push                   # push both repos (public + private)
+#   fish PublicBuild.fish --primes                 # run 36/37/38 prime test, full data
 #   fish PublicBuild.fish --help
 #
 # Roles:
@@ -32,6 +33,7 @@ set -l MODE 1
 set -l TEST 0
 set -l BUILD_ONLY 0
 set -l DO_PUSH 0
+set -l PRIMES 0
 
 for i in (seq 1 (count $argv))
     switch $argv[$i]
@@ -50,8 +52,10 @@ for i in (seq 1 (count $argv))
             set BUILD_ONLY 1
         case --push
             set DO_PUSH 1
+        case --primes
+            set PRIMES 1
         case --help
-            echo "fish PublicBuild.fish [--gpu 7600|6600] [--flip] [--mode 0|1] [--test] [--build-only] [--push]"
+            echo "fish PublicBuild.fish [--gpu 7600|6600] [--flip] [--mode 0|1] [--test] [--build-only] [--push] [--primes]"
             echo ""
             echo "Options:"
             echo "  --gpu        7600 or 6600. Sets BUILD target AND COMPUTE. Default: 7600"
@@ -60,6 +64,7 @@ for i in (seq 1 (count $argv))
             echo "  --test       run both configs, print 4-byte delta"
             echo "  --build-only compile left+camera only, skip throne/render/GUI"
             echo "  --push       push both repos (public + private)"
+            echo "  --primes     run 36/37/38 prime test (both GPUs, full data save)"
             echo ""
             echo "Examples:"
             echo "  fish PublicBuild.fish                          # 7600 computes, 6600 renders, sum"
@@ -70,6 +75,8 @@ for i in (seq 1 (count $argv))
             echo "  fish PublicBuild.fish --test                   # run both, compare 4-byte delta"
             echo "  fish PublicBuild.fish --gpu 6600 --build-only  # compile for 6600 only"
             echo "  fish PublicBuild.fish --test --push            # test, then push both repos"
+            echo "  fish PublicBuild.fish --primes                 # 3-question prime test"
+            echo "  fish PublicBuild.fish --primes --push          # prime test, then push"
             echo ""
             echo "Roles:"
             echo "  COMPUTE = GPU that runs left/left (4-byte collapse)"
@@ -213,6 +220,19 @@ if test $BUILD_ONLY = 1
     exit 0
 end
 
+# === PRIMES: run test, stop ===
+if test $PRIMES = 1
+    echo "=== PRIMES TEST (36/37/38) ==="
+    fish testprimes.fish
+    if test $DO_PUSH = 1
+        echo "=== PUSH ==="
+        git -C ~/bin/figure8 push 2>&1
+        git -C ~/bin/thesis/PublicBuild push 2>&1
+        echo "push OK (both)"
+    end
+    exit 0
+end
+
 # === THRONE ===
 echo "=== THRONE ==="
 cd throne && gcc -O2 -o throne throne.c && ./throne && cd ..
@@ -312,7 +332,6 @@ if test $TEST = 1
     xxd -p cycle_$RENDER.txt | tr -d '\n'
     printf '\n'
 
-    # Right flip
     taskset -c 1,13 ./right/right 2>&1
     cp right_cycle.txt right_$RENDER.txt 2>/dev/null
     printf '%s right 4B: ' $RENDER
