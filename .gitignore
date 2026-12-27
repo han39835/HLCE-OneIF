@@ -1,7 +1,6 @@
 fma_bench.c
 plate_data.bin
 camera.c
-gui.py
 wave.comp
 wave_funnel.comp
 models/
