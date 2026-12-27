@@ -111,6 +111,14 @@ if not test -f throne/throne.c
     echo "MISSING: throne/throne.c"
     set errors (math $errors + 1)
 end
+if not test -f right/right.c
+    echo "MISSING: right/right.c"
+    set errors (math $errors + 1)
+end
+if not test -f right/right.comp
+    echo "MISSING: right/right.comp"
+    set errors (math $errors + 1)
+end
 if not test -d exhibit/models/
     echo "MISSING: exhibit/models/ (GGUF files)"
     set errors (math $errors + 1)
@@ -176,9 +184,9 @@ echo "============================================"
 
 # === CLEAN ===
 echo "=== CLEAN ==="
-rm -f wave_*.ppm funnel_*.ppm angle_*.ppm *.spv left/*.spv 2>/dev/null
+rm -f wave_*.ppm funnel_*.ppm angle_*.ppm *.spv left/*.spv right/*.spv 2>/dev/null
 rm -f exhibit/wave_tiles.mkv exhibit/wave_funnel.mp4 exhibit/wave_sphere.mp4 exhibit/vlm_3page.png 2>/dev/null
-rm -f cycle.txt cycle_prev.txt plate_hash.bin
+rm -f cycle.txt cycle_prev.txt plate_hash.bin right_cycle.txt 2>/dev/null
 echo "clean OK"
 
 # === COMPILE (targeting $BUILD GPU, j1) ===
@@ -189,6 +197,8 @@ taskset -c 1 glslangValidator -V -o left/left.comp.spv left/left.comp; or begin;
 taskset -c 1 gcc -O2 -o left/left left/left.c -lvulkan -lm; or begin; echo "left FAIL"; exit 1; end
 taskset -c 1 gcc -O2 -o camera camera.c -lvulkan -lm; or begin; echo "camera FAIL"; exit 1; end
 taskset -c 1 gcc -O2 -o fma_bench fma_bench.c -lpthread -lm; or begin; echo "fma_bench FAIL"; exit 1; end
+taskset -c 1 glslangValidator -V -o right/right.comp.spv right/right.comp; or begin; echo "right.comp FAIL"; exit 1; end
+taskset -c 1 gcc -O2 -o right/right right/right.c -lvulkan -lm; or begin; echo "right FAIL"; exit 1; end
 echo "compile OK (target: $BUILD)"
 
 # === BUILD-ONLY: stop here ===
@@ -248,8 +258,16 @@ cp throne/throne.bin saves/$COMPUTE/throne.bin 2>/dev/null
 echo "=== RENDER 2D ($RENDER) ==="
 taskset -c 1,13 ./camera 2>&1
 ffmpeg -y -framerate 10 -i wave_%04d.ppm -c:v libx264 -pix_fmt yuv420p exhibit/wave_tiles.mkv 2>/dev/null
-rm -f wave_*.ppm 2>/dev/null
 echo "2D OK"
+
+# === RIGHT (frame sum, COMPUTE GPU) ===
+echo "=== RIGHT ($COMPUTE) ==="
+taskset -c 1,13 ./right/right 2>&1
+cp right_cycle.txt right_$COMPUTE.txt 2>/dev/null
+printf '%s right 4B: ' $COMPUTE
+xxd -p right_$COMPUTE.txt | tr -d '\n'
+printf '\n'
+echo "right OK"
 
 # === RENDER SPHERE (RENDER GPU) ===
 echo "=== RENDER SPHERE ($RENDER) ==="
@@ -294,18 +312,35 @@ if test $TEST = 1
     xxd -p cycle_$RENDER.txt | tr -d '\n'
     printf '\n'
 
+    # Right flip
+    taskset -c 1,13 ./right/right 2>&1
+    cp right_cycle.txt right_$RENDER.txt 2>/dev/null
+    printf '%s right 4B: ' $RENDER
+    xxd -p right_$RENDER.txt | tr -d '\n'
+    printf '\n'
+
     echo ""
     echo "============================================"
     echo "  4-BYTE DELTA"
     echo "============================================"
     set -l a (xxd -p cycle_$COMPUTE.txt | tr -d '\n')
     set -l b (xxd -p cycle_$RENDER.txt | tr -d '\n')
-    printf '%s: %s\n' $COMPUTE $a
-    printf '%s: %s\n' $RENDER $b
+    printf '%s left:  %s\n' $COMPUTE $a
+    printf '%s left:  %s\n' $RENDER $b
     if test $a != $b
-        echo "RESULT: DIVERGENCE. Substrate is in the 4 bytes."
+        echo "LEFT: DIVERGENCE"
     else
-        echo "RESULT: IDENTICAL. Substrate not visible in 4 bytes at this mode."
+        echo "LEFT: IDENTICAL"
+    end
+
+    set -l ra (xxd -p right_$COMPUTE.txt | tr -d '\n')
+    set -l rb (xxd -p right_$RENDER.txt | tr -d '\n')
+    printf '%s right: %s\n' $COMPUTE $ra
+    printf '%s right: %s\n' $RENDER $rb
+    if test $ra != $rb
+        echo "RIGHT: DIVERGENCE. Substrate is in the frame sum."
+    else
+        echo "RIGHT: IDENTICAL"
     end
 end
 
