@@ -57,7 +57,7 @@ end
 set -l errors 0
 
 # Always required
-set -l REQUIRED right/right.c right/right.comp throne/throne.c throne/plate_a.bin throne/plate_b.bin
+set -l REQUIRED right/right.c right/right.comp throne/throne throne/plate_a.bin throne/plate_b.bin
 for f in $REQUIRED
     if not test -f $f
         echo "MISSING: $f"
