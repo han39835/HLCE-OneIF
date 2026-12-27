@@ -59,7 +59,7 @@ DOI: [YOUR-DOI-HERE] (2026-XX-XX)
 
 | Model | Source | Size |
 |---|---|---|
-| Phi-4 Q4_K_M | unsloth/Phi-4-mini-instruct-gguf | 8.43 GB |
+
 | Qwen3-8B Q6_K | unsloth/Qwen3-8B-GGUF | 6.5 GB |
 
 Three instances simultaneously (19.5 GB > 16 GB VRAM → forces split).
