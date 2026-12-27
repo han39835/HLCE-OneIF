@@ -85,8 +85,9 @@ int main(int argc, char **argv) {
         VkPhysicalDeviceProperties p;
         vkGetPhysicalDeviceProperties(devs[i], &p);
         printf("GPU %u: %s\n", i, p.deviceName);
-        if (strstr(p.deviceName, "6600")) { gpu = devs[i]; break; }
-    }
+    const char *want = getenv("FIG8_RENDER_GPU");
+    if (!want) want = getenv("FIG8_GPU");
+    if (want && strstr(p.deviceName, want)) { gpu = devs[i]; break; }}
     if (!gpu) gpu = devs[0];
 
     VkPhysicalDeviceProperties props;
@@ -165,6 +166,15 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 147456; i++) mapped[i] = (float)(i % 256);
         printf("no plate_data.bin, using gradient\n");
     }
+        float *hot = malloc(147456 * sizeof(float));
+    for (int n = 0; n < 36; n++) {
+        for (int p = 0; p < 4096; p++) {
+            if (n == 0)
+                hot[n * 4096 + p] = mapped[n * 4096 + p];
+            else
+                hot[n * 4096 + p] = fmaxf(hot[(n-1) * 4096 + p], mapped[n * 4096 + p]);
+        }
+    }
     vkUnmapMemory(dev, stage_mem);
 
     {
@@ -186,6 +196,16 @@ int main(int argc, char **argv) {
         vkDestroyCommandPool(dev, cp0, NULL);
     }
     printf("plate copied to play_buf\n");
+    VkBuffer hot_buf; VkDeviceMemory hot_mem;
+    create_buffer(dev, &mem, 147456 * 4,
+                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, &hot_buf, &hot_mem);
+    uint32_t *hot_mapped;
+    vkMapMemory(dev, hot_mem, 0, 147456 * 4, 0, (void **)&hot_mapped);
+    memcpy(hot_mapped, hot, 147456 * 4);
+    vkUnmapMemory(dev, hot_mem);
+    free(hot);
+    printf("hot_buf ok\n");
 
     /* Shader + pipeline */
     const char *spv_path = mode_funnel ? "wave_funnel.comp.spv" : "wave.comp.spv";
@@ -197,9 +217,10 @@ int main(int argc, char **argv) {
     if (vkCreateShaderModule(dev, &smc2, NULL, &wave_sm) != VK_SUCCESS) { printf("shader FAIL\n"); return 1; }
     printf("shader ok\n");
 
-    VkDescriptorSetLayoutBinding bindings[2] = {};
+    VkDescriptorSetLayoutBinding bindings[3] = {};
     bindings[0] = (VkDescriptorSetLayoutBinding){ .binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT };
     bindings[1] = (VkDescriptorSetLayoutBinding){ .binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT };
+    bindings[2] = (VkDescriptorSetLayoutBinding){ .binding = 2, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT };
     VkDescriptorSetLayoutCreateInfo dslc = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 2, .pBindings = bindings };
     VkDescriptorSetLayout wave_dsl;
     vkCreateDescriptorSetLayout(dev, &dslc, NULL, &wave_dsl);
@@ -215,9 +236,10 @@ int main(int argc, char **argv) {
     printf("pipeline ok\n");
 
     /* Descriptor set */
-    VkDescriptorPoolSize dps[2] = {};
+    VkDescriptorPoolSize dps[3] = {};
     dps[0] = (VkDescriptorPoolSize){ .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1 };
     dps[1] = (VkDescriptorPoolSize){ .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1 };
+    dps[2] = (VkDescriptorPoolSize){ .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1 };
     VkDescriptorPoolCreateInfo dpc = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 1, .poolSizeCount = 2, .pPoolSizes = dps };
     VkDescriptorPool wave_dp;
     vkCreateDescriptorPool(dev, &dpc, NULL, &wave_dp);
@@ -228,9 +250,11 @@ int main(int argc, char **argv) {
 
     VkDescriptorBufferInfo dbi0 = { .buffer = play_buf, .offset = 0, .range = 147456 * 4 };
     VkDescriptorBufferInfo dbi1 = { .buffer = wave_out, .offset = 0, .range = 1920 * 1080 * 4 };
-    VkWriteDescriptorSet wds[2] = {};
+    VkWriteDescriptorSet wds[3] = {};
     wds[0] = (VkWriteDescriptorSet){ .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = wave_ds, .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &dbi0 };
     wds[1] = (VkWriteDescriptorSet){ .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = wave_ds, .dstBinding = 1, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &dbi1 };
+    VkDescriptorBufferInfo dbi2 = { .buffer = hot_buf, .offset = 0, .range = 147456 * 4 };
+    wds[2] = (VkWriteDescriptorSet){ .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = wave_ds, .dstBinding = 2, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &dbi2 };
     vkUpdateDescriptorSets(dev, 2, wds, 0, NULL);
     printf("descriptors ok\n");
 
@@ -308,6 +332,7 @@ int main(int argc, char **argv) {
 
     } else {
         /* ─── 144-FRAME LOOP ─── */
+
         for (int frame = 0; frame < 144; frame++) {
             if (frame > 0) vkResetCommandPool(dev, wave_cp, 0);
             vkBeginCommandBuffer(wave_cmd, &cbbi);
@@ -337,13 +362,11 @@ int main(int argc, char **argv) {
             vkCmdPushConstants(wave_cmd, wave_pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 28, push_data);
             vkCmdDispatch(wave_cmd, 1920, 1080, 1);
         } else {
-            for (int pos = 0; pos < 36; pos++) {
-                int layer = order[pos];
-                float push_data[7] = { fill, (float)frame, 0.04f, (float)layer, analytic, cam_az, cam_el };
-                vkCmdPushConstants(wave_cmd, wave_pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 28, push_data);
-                vkCmdDispatch(wave_cmd, 320, 180, 1);
+            float push_data[7] = { fill, (float)frame, 0.04f, 0.0f, analytic, cam_az, cam_el };
+            vkCmdPushConstants(wave_cmd, wave_pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 28, push_data);
+            vkCmdDispatch(wave_cmd, 1920, 1080, 1);
             }
-        }
+
 
 
             VkBufferCopy rcopy = { .srcOffset = 0, .dstOffset = 0, .size = 1920 * 1080 * 4 };
@@ -375,7 +398,8 @@ int main(int argc, char **argv) {
         }
         printf("Done. 144 wave frames written.\n");
     }
-
+    vkDestroyBuffer(dev, hot_buf, NULL);
+    vkFreeMemory(dev, hot_mem, NULL);
     vkDestroyBuffer(dev, readback_buf, NULL);
     vkFreeMemory(dev, readback_mem, NULL);
     vkDestroyBuffer(dev, wave_out, NULL);
