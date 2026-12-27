@@ -1,23 +1,20 @@
+# Results
 
-# figure8 — Substrate Divergence Results (2026-12-27)
+## 10-Run Divergence Proof (2026-12-27, sync8)
 
-## 3-Question Prime Test: 36/37/38 cycles, both GPUs
+| Run | 6600 (RDNA2) | 7600 (RDNA3) |
+|---|---|---|
+| 1 | 00705097 | 0020d6e2 |
+| 2 | 00a0251d | 00c06990 |
+| 3 | 00c093e2 | 0090a5db |
+| 4 | 0050495a | 0030afd5 |
+| 5 | 006049c7 | 006049fa |
+| 6 | 00904e35 | 00504905 |
+| 7 | 006069cb | 00b06bc4 |
+| 8 | 001078db | 00a00b0b |
+| 9 | 0090c51b | 0000aa34 |
+| 10 | 0050c962 | 00904593 |
 
-| Question | LEFT 6600 | LEFT 7600 | RIGHT 6600 | RIGHT 7600 | LEFT | RIGHT |
-|---|---|---|---|---|---|---|
-| 36th prime (151) | 575f3221 | 575f3221 | 0030930a | 00f0521b | IDENTICAL | DIVERGENCE |
-| 37th prime (157) | 575f3221 | 575f3221 | 00b06b14 | 009015e0 | IDENTICAL | DIVERGENCE |
-| 38th prime (163) | 575f3221 | 575f3221 | 0060ac82 | 00304a28 | IDENTICAL | DIVERGENCE |
+**10/10 DIVERGENCE**
 
-## What each side measures
-
-- **LEFT** (left/left): 4096-element FP sum per layer, 36 layers. Order-independent. Same on RDNA2 and RDNA3.
-- **RIGHT** (right/right): 147456-element FP sum (full plate). Order-dependent. Different on RDNA2 vs RDNA3.
-
-## The distinction
-
-4096 elements: substrate invisible. 147456 elements: substrate visible.
-The divergence threshold is between 4096 and 147456.
-
-## Reproduce
-   
+Reproduce: `sync8`
