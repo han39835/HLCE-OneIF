@@ -32,7 +32,7 @@ what the substrate does. You don't need to believe anything.
 
 ## DOI
 
-DOI: [YOUR-DOI-HERE] (2026-XX-XX)
+(https://doi.org/10.5281/zenodo.25674033)
 
 ## Hardware
 
