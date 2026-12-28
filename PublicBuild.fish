@@ -84,7 +84,7 @@ if test $DIVERGE = 0
         echo "MISSING: exhibit/models/"
         set errors (math $errors + 1)
     else
-        set -l gguf (ls -S ~/bin/models/*.gguf 2>/dev/null | head -1)
+        set -l gguf (ls -S ~/bin/llama.cpp/models/qwen3-vl/*.gguf 2>/dev/null | head -1)
         if test -z "$gguf"
             echo "MISSING: exhibit/models/*.gguf"
             set errors (math $errors + 1)

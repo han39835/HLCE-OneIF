@@ -70,20 +70,21 @@ int main(void) {
         fgets(buf, 256, f);
         fgets(buf, 256, f);
         fgets(buf, 256, f);
-        fgetc(f);
+        // file pointer is now at start of pixel data
     }
 
+    long data_start = ftell(f);
     fseek(f, 0, SEEK_END);
-    long fsize = ftell(f);
-    fseek(f, 0, SEEK_SET);
+    long fsize = ftell(f) - data_start;  // pixel bytes only, no header
+    fseek(f, data_start, SEEK_SET);
 
     uint32_t count;
-    float *host_data = malloc(fsize);
+    float *host_data;
 
     if (is_ppm) {
-        /* PPM: 3 bytes per pixel. Convert to floats (R+G+B per pixel) */
         uint32_t npix = fsize / 3;
         count = npix;
+        host_data = malloc(count * sizeof(float));  // ← was: (already allocated above, wrong size)
         uint8_t *raw = malloc(fsize);
         fread(raw, 1, fsize, f);
         for (uint32_t i = 0; i < npix; i++) {
@@ -91,8 +92,8 @@ int main(void) {
         }
         free(raw);
     } else {
-        /* plate_data.bin: already floats */
         count = fsize / 4;
+        host_data = malloc(count * sizeof(float));
         fread(host_data, 1, fsize, f);
     }
     fclose(f);
