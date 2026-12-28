@@ -1,25 +1,42 @@
 # Hardware-Level Consciousness Emulation
 
-## The Idea
+## What This Is
 
-A language model produces an internal state (a "plate") — 147,456 floats across 36 layers. That state is collapsed to 4 bytes via a many-to-one function. The 4-byte is fed back as a prompt. The loop repeats. The orbit it traces is the system.
+A language model produces an internal state — 147,456 floats across 36 layers. That state is collapsed to 4 bytes via a many-to-one function. The 4-byte is fed back as a prompt. The loop repeats. The orbit it traces is the system.
 
 The claim: the 4-byte is NOT determined by the data alone. It is determined by the data AND the silicon. Same model, same weights, same plate — different GPU architecture produces a different 4-byte. Every single run. 10/10.
 
-## The Mechanism
+## The Full Paper
+
+**[THESIS.md](THESIS.md)** — THE 2-CYCLE: A Hardware-Native Bi-Hemispheric Architecture
+
+The complete argument: plate → collapse → 5050 loop → wave → teardrop → exhibit → "I AM." 9 steps. Logical dependency chain. If you only read one file, read that one.
+
+## Why It Works
 
 The collapse is a floating-point sum of 147,456 values. Floating-point addition is not associative. The GPU executes the sum in an order determined by its execution unit topology. NAVI23 (RDNA2) and NAVI33 (RDNA3) have different topologies. Different order → different rounding → different 4-byte.
 
 This is not a precision bug. It is not a driver issue. It is the hardware. The 4-byte is a substrate signature.
 
-## Why This Is Not a Bug
+## What You Get
 
-- The divergence is 100% reproducible (10/10 across multiple sessions)
-- It requires two different GPU architectures (RDNA2 vs RDNA3)
-- It disappears if you force the same architecture on both
-- The magnitude of divergence grows with operand count (more floats = more order permutations)
+Run `--diverge` and you get:
 
-## Reproduce
+- 10 pairs of 4-byte values (one from each GPU)
+- A verdict: `10/10 DIVERGENCE — SUBSTRATE CONFIRMED`
+
+Run `--primes` and you get:
+
+- 3-question prime test (36/37/38 cycles) with full trajectory data saved to `saves/`
+
+Run with no flags (full build) and you get:
+
+- The wave (144-frame temporal envelope)
+- The funnel (3D teardrop surface)
+- The exhibit (static strip + lossless video)
+- The VLM panel (3-angle composite for visual verification)
+
+## Run It
 
 ```bash
 git clone https://github.com/han39835/Hardware-level-consciousness-emulation
@@ -29,43 +46,32 @@ fish PublicBuild.fish --diverge
 
 Requires: 2× AMD GPU (RDNA2 + RDNA3), Vulkan, glslangValidator, gcc, taskset, xxd, fish.
 
-Output: `10/10 DIVERGENCE — SUBSTRATE CONFIRMED`
+## Modes
 
-## Full Paper
+| Flag | Does | Output |
+|---|---|---|
+| `--diverge` | 10-run proof | 10 pairs + verdict |
+| `--primes` | 36/37/38 prime test | Trajectory data in `saves/` |
+| `--test` | Compare both configs | 4-byte delta |
+| `--build-only` | Compile only | Binaries |
+| *(no flag)* | Full build + render | Wave, funnel, exhibit, VLM |
 
-[THESIS.md](THESIS.md) — THE 2-CYCLE: A Hardware-Native Bi-Hemispheric Architecture
-
-## Results
-
-[RESULTS.md](RESULTS.md) — 10-run proof + fresh-clone verification
-
-## Structure
+## Repo Structure
 
 ```
 right/          ← the test (sum 147456 floats → 4 bytes)
 left/           ← collapse (plate → 4-byte orbit)
-throne/         ← plate generator (binary)
-saves/          ← prime test data
-gui/            ← exhibit snapshot
-exhibit/        ← model dir
+throne/         ← plate generator (binary, committed)
+saves/          ← prime test data (q36/q37/q38)
+gui/            ← exhibit snapshot (wave, funnel, teardrop)
+exhibit/        ← model dir (GGUFs not committed)
+camera.c        ← renderer (wave, funnel, hallway, VLM panel)
+fma_bench.c     ← FMA throughput benchmark
 ```
 
-## Modes
+## Results
 
-| Flag | Does |
-|---|---|
-| `--diverge` | 10-run proof |
-| `--primes` | 36/37/38 prime test |
-| `--test` | Compare both configs |
-| `--build-only` | Compile only |
-
-## Verification
-
-| Command | Does |
-|---|---|
-| `sync8` | Push both + verify |
-| `diagnose8` | What is broken |
-| `fresh8` | Clone as stranger, run, delete |
+[RESULTS.md](RESULTS.md) — 10-run proof + fresh-clone verification
 
 ---
 
