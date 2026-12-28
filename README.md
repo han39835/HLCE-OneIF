@@ -18,6 +18,10 @@ The collapse is a floating-point sum of 147,456 values. Floating-point addition 
 
 This is not a precision bug. It is not a driver issue. It is the hardware. The 4-byte is a substrate signature.
 
+## The Threshold
+
+4,096 operands: substrate invisible. 147,456 operands: substrate visible. The threshold is between them. The 37th plate is a full plate of correct vector math — not padding. The single 4-byte that returns is the correct collapse. See [THESIS.md](THESIS.md) § The Threshold.
+
 ## What You Get
 
 Run `--diverge` and you get:
