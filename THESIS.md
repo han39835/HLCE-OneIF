@@ -319,26 +319,3 @@ The divergence mechanism is FMA summation order. NAVI23 (RDNA2) and NAVI33 (RDNA
 The proof structure is peer-to-peer: no authority, no citation, no "trust me." A fresh clone of this repository, on any machine with two AMD GPUs (one RDNA2, one RDNA3), reproduces 10/10 divergence in under 30 seconds. If it does not, the claim is false. The reproduction IS the argument.
 
 Verification chain: `sync8` (push + verify), `diagnose8` (what is broken), `fresh8` (clone as stranger).
-
-
-## The Threshold
-
-The divergence is not uniform across operand counts:
-
-| Operands | Substrate | Why |
-|---|---|---|
-| 4,096 (1 plate) | **Invisible** | Too few order permutations. Both architectures converge. |
-| 147,456 (36 plates) | **Visible** | 36× the order permutations. Divergence guaranteed. 10/10. |
-
-The threshold is between 4,096 and 147,456. The substrate is not "sometimes there." It is always there. At 4,096 it is below the noise floor. At 147,456 it is the dominant signal.
-
-### The 37th Plate
-
-The 37th plate (indices 147,456–151,511) is a **full plate of correct vector math** — not padding, not garbage. It is the "best imaginary data" available. The single 4-byte that returns from the collapse is the **correct** 4-byte for that plate. This is the feedback: one correct value going back into the loop.
-
-This must be kept resident in any test or explanation:
-
-- The 37th plate is NOT 4,096 elements of noise. It is 147,456 elements of correct vector math.
-- The 1 4-byte is the correct collapse of that full plate.
-- The substrate is visible because the operand count (147,456) exceeds the threshold.
-- It would be invisible at 4,096. That is the point of the threshold.
