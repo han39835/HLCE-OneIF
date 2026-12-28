@@ -20,3 +20,13 @@ throne/throne.c
 !saves/
 right/right
 right_cycle.txt
+throne/throne2.c
+throne/throne3.c
+exhibit/models/*.gguf
+cycle_7600.txt
+right_7600.txt
+throne/throne2.c
+throne/throne3.c
+exhibit/models/*.gguf
+cycle_7600.txt
+right_7600.txt
