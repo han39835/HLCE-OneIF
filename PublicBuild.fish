@@ -49,6 +49,12 @@ for i in (seq 1 (count $argv))
             echo "  --gpu 6600   set BUILD+COMPUTE to 6600"
             echo "  --flip       swap COMPUTE and RENDER"
             echo "  --mode 0|1   0=max, 1=sum"
+            echo ""
+            echo "  Tools (separate commands, not flags):"
+            echo "    proof8     submit your 2 GPU results to figure8-submissions"
+            echo "    test8      run --test (compare both configs)"
+            echo "    speed8     bar chart: GPU parallel vs CPU linear"
+            echo "    diagnose8  what is broken (repos, tools, GPUs, source)"
             exit 0
     end
 end
