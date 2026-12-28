@@ -46,6 +46,8 @@ static void cb_key(GLFWwindow *w, int key, int sc, int action, int mods) {
         glfwSetWindowShouldClose(w, 1);
     if (action == GLFW_PRESS && key == GLFW_KEY_P)
         dragging = 99;
+    if (action == GLFW_PRESS && key == GLFW_KEY_R)
+        dragging = 98;
 }
 
 static uint32_t *load_spv(const char *path, size_t *out_size) {
@@ -128,6 +130,7 @@ int main(void) {
     pfnGetSwapchainImages(dev, swap, &scN, scImgs);
     printf("swapchain OK (%u images)\n", scN);
 
+    /* --- play_buf (device-local) --- */
     VkBuffer play_buf; VkDeviceMemory play_mem;
     {
         VkBufferCreateInfo bc = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = PLATE_FLOATS * 4, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
@@ -141,6 +144,7 @@ int main(void) {
         vkc(vkBindBufferMemory(dev, play_buf, play_mem, 0));
     }
 
+    /* --- out_buf (device-local, GPU writes render here) --- */
     VkBuffer out_buf; VkDeviceMemory out_mem;
     {
         VkBufferCreateInfo bc = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = (VkDeviceSize)W * H * 4, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
@@ -154,6 +158,35 @@ int main(void) {
         vkc(vkBindBufferMemory(dev, out_buf, out_mem, 0));
     }
 
+    /* --- rb_buf (host-visible, CPU reads flipbook frames) --- */
+    VkBuffer rb_buf; VkDeviceMemory rb_mem;
+    {
+        VkBufferCreateInfo bc = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = (VkDeviceSize)W * H * 4, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
+        vkc(vkCreateBuffer(dev, &bc, NULL, &rb_buf));
+        VkMemoryRequirements mr;
+        vkGetBufferMemoryRequirements(dev, rb_buf, &mr);
+        VkMemoryAllocateInfo ma = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size };
+        for (uint32_t i = 0; i < mp.memoryTypeCount; i++)
+            if ((mr.memoryTypeBits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))) { ma.memoryTypeIndex = i; break; }
+        vkc(vkAllocateMemory(dev, &ma, NULL, &rb_mem));
+        vkc(vkBindBufferMemory(dev, rb_buf, rb_mem, 0));
+    }
+
+    /* --- stage_buf (host-visible, for plate upload + R-key reload) --- */
+    VkBuffer stage_buf; VkDeviceMemory stage_mem;
+    {
+        VkBufferCreateInfo bc = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = PLATE_FLOATS * 4, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
+        vkc(vkCreateBuffer(dev, &bc, NULL, &stage_buf));
+        VkMemoryRequirements mr;
+        vkGetBufferMemoryRequirements(dev, stage_buf, &mr);
+        VkMemoryAllocateInfo ma = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size };
+        for (uint32_t i = 0; i < mp.memoryTypeCount; i++)
+            if ((mr.memoryTypeBits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) { ma.memoryTypeIndex = i; break; }
+        vkc(vkAllocateMemory(dev, &ma, NULL, &stage_mem));
+        vkc(vkBindBufferMemory(dev, stage_buf, stage_mem, 0));
+    }
+
+    /* --- Initial plate upload --- */
     {
         FILE *f = fopen("plate_data.bin", "rb");
         if (!f) { fprintf(stderr, "MISSING: plate_data.bin\n"); return 1; }
@@ -162,20 +195,10 @@ int main(void) {
         fseek(f, 0, SEEK_SET);
         printf("plate_data.bin: %ld bytes\n", fsize);
 
-        VkBuffer stage; VkDeviceMemory smem;
-        VkBufferCreateInfo bc = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = fsize, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
-        vkc(vkCreateBuffer(dev, &bc, NULL, &stage));
-        VkMemoryRequirements mr;
-        vkGetBufferMemoryRequirements(dev, stage, &mr);
-        VkMemoryAllocateInfo ma = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size };
-        for (uint32_t i = 0; i < mp.memoryTypeCount; i++)
-            if ((mr.memoryTypeBits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) { ma.memoryTypeIndex = i; break; }
-        vkc(vkAllocateMemory(dev, &ma, NULL, &smem));
-        vkc(vkBindBufferMemory(dev, stage, smem, 0));
         void *m;
-        vkc(vkMapMemory(dev, smem, 0, fsize, 0, &m));
+        vkc(vkMapMemory(dev, stage_mem, 0, fsize, 0, &m));
         fread(m, 1, fsize, f);
-        vkUnmapMemory(dev, smem);
+        vkUnmapMemory(dev, stage_mem);
         fclose(f);
 
         VkCommandPool cp0;
@@ -184,17 +207,16 @@ int main(void) {
         vkc(vkAllocateCommandBuffers(dev, &(VkCommandBufferAllocateInfo){.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,.commandPool=cp0,.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY,.commandBufferCount=1}, &c0));
         vkc(vkBeginCommandBuffer(c0, &(VkCommandBufferBeginInfo){.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT}));
         VkBufferCopy rc = { .srcOffset=0, .dstOffset=0, .size=fsize };
-        vkCmdCopyBuffer(c0, stage, play_buf, 1, &rc);
+        vkCmdCopyBuffer(c0, stage_buf, play_buf, 1, &rc);
         vkc(vkEndCommandBuffer(c0));
         vkc(vkQueueSubmit(q, 1, &(VkSubmitInfo){.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&c0}, NULL));
         vkc(vkQueueWaitIdle(q));
         vkFreeCommandBuffers(dev, cp0, 1, &c0);
         vkDestroyCommandPool(dev, cp0, NULL);
-        vkDestroyBuffer(dev, stage, NULL);
-        vkFreeMemory(dev, smem, NULL);
     }
     printf("plate uploaded\n");
 
+    /* --- Shader + pipeline --- */
     size_t spv_sz;
     uint32_t *spv = load_spv("wave_funnel.comp.spv", &spv_sz);
     VkShaderModule cmod;
@@ -244,9 +266,42 @@ int main(void) {
     vkc(vkCreateSemaphore(dev, &(VkSemaphoreCreateInfo){.sType=VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}, NULL, &sem_acq));
     vkc(vkCreateSemaphore(dev, &(VkSemaphoreCreateInfo){.sType=VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}, NULL, &sem_done));
 
-    printf("RUNNING. drag=orbit  P=ask  ESC=quit\n");
+    printf("RUNNING. drag=orbit  P=ask  R=reload plate  ESC=quit\n");
+
     while (!glfwWindowShouldClose(win)) {
         glfwPollEvents();
+
+        /* --- R key: hot-reload plate_data.bin --- */
+        if (dragging == 98) {
+            dragging = 0;
+            FILE *pf = fopen("plate_data.bin", "rb");
+            if (pf) {
+                fseek(pf, 0, SEEK_END); long sz = ftell(pf); fseek(pf, 0, SEEK_SET);
+                if (sz <= PLATE_FLOATS * 4) {
+                    void *m;
+                    vkc(vkMapMemory(dev, stage_mem, 0, sz, 0, &m));
+                    fread(m, 1, sz, pf);
+                    vkUnmapMemory(dev, stage_mem);
+                    fclose(pf);
+
+                    vkc(vkWaitForFences(dev, 1, &fence, VK_TRUE, UINT64_MAX));
+                    vkc(vkResetFences(dev, 1, &fence));
+                    vkc(vkResetCommandPool(dev, cp, 0));
+                    vkc(vkBeginCommandBuffer(cmd, &cbbi));
+                    VkBufferCopy rc = { .srcOffset=0, .dstOffset=0, .size=sz };
+                    vkCmdCopyBuffer(cmd, stage_buf, play_buf, 1, &rc);
+                    vkc(vkEndCommandBuffer(cmd));
+                    vkc(vkQueueSubmit(q, 1, &(VkSubmitInfo){.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cmd}, NULL));
+                    vkc(vkQueueWaitIdle(q));
+                    printf("plate reloaded (%ld bytes)\n", sz);
+                } else {
+                    fprintf(stderr, "plate_data.bin too large: %ld\n", sz);
+                    fclose(pf);
+                }
+            } else {
+                fprintf(stderr, "R: no plate_data.bin\n");
+            }
+        }
 
         vkc(vkWaitForFences(dev, 1, &fence, VK_TRUE, UINT64_MAX));
         vkc(vkResetFences(dev, 1, &fence));
@@ -258,25 +313,82 @@ int main(void) {
         if (norm < 0) norm += 1.0f;
         int frame = (int)(norm * 144.0f) % 144;
 
-        // P key: spawn a small terminal window (non-blocking, movable)
+        /* --- P key: flipbook + ask LLM --- */
         if (dragging == 99) {
             dragging = 0;
-            FILE *cf = fopen("right_cycle.txt", "rb");
-            uint32_t cur = 0;
-            if (cf) { fread(&cur, 4, 1, cf); fclose(cf); }
 
-            // Write a temp script
+            uint32_t left_4b = 0, right_4b = 0;
+            FILE *lf = fopen("cycle.txt", "rb");
+            if (lf) { fread(&left_4b, 4, 1, lf); fclose(lf); }
+            FILE *rf = fopen("right_cycle.txt", "rb");
+            if (rf) { fread(&right_4b, 4, 1, rf); fclose(rf); }
+
+            int f_start = (frame - 37 + 144) % 144;
+
+            system("rm -rf /tmp/dino_frames && mkdir -p /tmp/dino_frames");
+
+            for (int fi = 0; fi < 74; fi++) {
+                int f = (f_start + fi) % 144;
+                float ffill;
+                if (f <= 72) {
+                    if (f < 30)       ffill = 1.0f - (f / 30.0f) * 0.34f;
+                    else if (f < 50)  ffill = 0.66f - ((f - 30) / 20.0f) * 0.33f;
+                    else if (f < 62)  ffill = 0.528f - ((f - 50) / 12.0f) * 0.25f;
+                    else              ffill = 0.278f - ((f - 62) / 10.0f) * 0.278f;
+                } else {
+                    int f2 = f - 72;
+                    if (f2 < 10)          ffill = (f2 / 10.0f) * 0.278f;
+                    else if (f2 < 22)     ffill = 0.278f + ((f2 - 10) / 12.0f) * 0.25f;
+                    else if (f2 < 42)     ffill = 0.528f + ((f2 - 22) / 20.0f) * 0.33f;
+                    else                  ffill = 0.66f + ((f2 - 42) / 29.0f) * 0.34f;
+                }
+                float ft = (float)f / 144.0f * PI;
+                float fanalytic = 1.0f - 2.0f * fabsf(sinf(ft) * sinf(ft * 0.5f) * sinf(ft * 0.5f));
+
+                vkc(vkResetCommandPool(dev, cp, 0));
+                vkc(vkBeginCommandBuffer(cmd, &cbbi));
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cpipe);
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cpl, 0, 1, &cds, 0, NULL);
+                float fpush[7] = { ffill, (float)f, 0.04f, 0.0f, fanalytic, cam_az, cam_el };
+                vkCmdPushConstants(cmd, cpl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 28, fpush);
+                vkCmdDispatch(cmd, W, H, 1);
+                VkBufferCopy fbc = { .srcOffset=0, .dstOffset=0, .size=(VkDeviceSize)W*H*4 };
+                vkCmdCopyBuffer(cmd, out_buf, rb_buf, 1, &fbc);
+                vkc(vkEndCommandBuffer(cmd));
+                vkc(vkQueueSubmit(q, 1, &(VkSubmitInfo){.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cmd}, NULL));
+                vkc(vkQueueWaitIdle(q));
+
+                void *m;
+                vkc(vkMapMemory(dev, rb_mem, 0, (VkDeviceSize)W*H*4, 0, &m));
+                char path[256];
+                snprintf(path, sizeof(path), "/tmp/dino_frames/f%03d.ppm", fi);
+                FILE *pf2 = fopen(path, "wb");
+                fprintf(pf2, "P6\n%d %d\n255\n", W, H);
+                for (int px = 0; px < W*H; px++) {
+                    fputc(((uint8_t*)m)[px*4+2], pf2);
+                    fputc(((uint8_t*)m)[px*4+1], pf2);
+                    fputc(((uint8_t*)m)[px*4+0], pf2);
+                }
+                fclose(pf2);
+                vkUnmapMemory(dev, m);
+            }
+
+            system("ffmpeg -y -framerate 37 -i /tmp/dino_frames/f%03d.ppm -c:v libx264 -pix_fmt yuv420p /tmp/dino_clip.mp4 2>/dev/null");
+
             FILE *sf = fopen("/tmp/dino_ask.sh", "w");
             if (sf) {
                 fprintf(sf, "#!/bin/sh\n");
-                fprintf(sf, "echo \"=== dino ask ===\"\n");
-                fprintf(sf, "echo \"4BYTE: 0x%08x  frame: %d/144\"\n", cur, frame);
+                fprintf(sf, "echo \"=== dino flipbook ===\"\n");
+                fprintf(sf, "echo \"LEFT:  0x%%08x\"\n", left_4b);
+                fprintf(sf, "echo \"RIGHT: 0x%%08x\"\n", right_4b);
+                fprintf(sf, "echo \"frames: %d..%d (37 collapse + 37 decollapse)\"\n", f_start, (f_start+73)%144);
+                fprintf(sf, "echo \"clip: /tmp/dino_clip.mp4 (2s @ 37fps)\"\n");
                 fprintf(sf, "echo \"\"\n");
                 fprintf(sf, "printf \"ask> \"; read q\n");
                 fprintf(sf, "if [ -n \"$q\" ]; then\n");
                 fprintf(sf, "  echo \"\"\n");
-                fprintf(sf, "  %s -m %s --mmproj %s -p \"4-byte: 0x%08x. Frame %d/144. %s\" -t 2 -ngl 0 2>/dev/null\n",
-                    LLM_BIN, MODEL, MMProj, cur, frame, "what are we doing right now?");
+                fprintf(sf, "  %s -m %s --mmproj %s --video /tmp/dino_clip.mp4 -p \"left=0x%%08x right=0x%%08x. 74-frame flipbook. %%s\" -t 2 -ngl 0 2>/dev/null\n",
+                    LLM_BIN, MODEL, MMProj, left_4b, right_4b);
                 fprintf(sf, "fi\n");
                 fprintf(sf, "echo \"\"\n");
                 fprintf(sf, "echo \"[enter to close]\"\n");
@@ -284,9 +396,10 @@ int main(void) {
                 fclose(sf);
                 chmod("/tmp/dino_ask.sh", 0755);
             }
-            system("hyprctl dispatch exec /tmp/dino_ask.sh");
+            system("kitty --title dino-ask sh /tmp/dino_ask.sh &");
         }
 
+        /* --- Normal render --- */
         float fill;
         if (frame <= 72) {
             if (frame < 30)       fill = 1.0f - (frame / 30.0f) * 0.34f;
@@ -334,6 +447,7 @@ int main(void) {
         vkc(pfnQueuePresent(q, &pi));
     }
 
+    /* --- Cleanup --- */
     vkc(vkDeviceWaitIdle(dev));
     vkDestroyPipeline(dev, cpipe, NULL);
     vkDestroyShaderModule(dev, cmod, NULL);
@@ -344,6 +458,10 @@ int main(void) {
     vkFreeMemory(dev, play_mem, NULL);
     vkDestroyBuffer(dev, out_buf, NULL);
     vkFreeMemory(dev, out_mem, NULL);
+    vkDestroyBuffer(dev, rb_buf, NULL);
+    vkFreeMemory(dev, rb_mem, NULL);
+    vkDestroyBuffer(dev, stage_buf, NULL);
+    vkFreeMemory(dev, stage_mem, NULL);
     vkDestroySemaphore(dev, sem_acq, NULL);
     vkDestroySemaphore(dev, sem_done, NULL);
     vkDestroyFence(dev, fence, NULL);
