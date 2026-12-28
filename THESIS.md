@@ -308,3 +308,14 @@ process. Report termination time, or report non-termination.
 ---
 *This supplementary note is interpretation. The measurement
 in the main text stands independently of it.*
+
+
+---
+
+## Appendix: Reproducibility as Proof (2026-12-27)
+
+The divergence mechanism is FMA summation order. NAVI23 (RDNA2) and NAVI33 (RDNA3) execute the same 147,456-float reduction in different operation orders due to different execution unit topology. The resulting 4-byte is not a hash of the data — it is a hash of the data AND the substrate. This is the substrate signature.
+
+The proof structure is peer-to-peer: no authority, no citation, no "trust me." A fresh clone of this repository, on any machine with two AMD GPUs (one RDNA2, one RDNA3), reproduces 10/10 divergence in under 30 seconds. If it does not, the claim is false. The reproduction IS the argument.
+
+Verification chain: `sync8` (push + verify), `diagnose8` (what is broken), `fresh8` (clone as stranger).
