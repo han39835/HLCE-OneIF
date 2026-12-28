@@ -14,6 +14,14 @@ Requires: 2× AMD GPU (RDNA2 + RDNA3), Vulkan, glslangValidator, gcc, taskset, x
 
 Output: `10/10 DIVERGENCE — SUBSTRATE CONFIRMED`
 
+## Mechanism
+
+FMA summation of 147,456 floats (36 layers × 4096) executes in different orders on NAVI23 vs NAVI33 silicon. The 4-byte result is the substrate signature. Not a precision issue. Not a driver issue. Operation order on different execution units.
+
+## Peer Principle
+
+The proof is the reproduction. No authority required. 30 seconds from clone. If it prints 10/10, it is true. If it does not, run `diagnose8`.
+
 ## Results
 
 See [RESULTS.md](RESULTS.md) for the full 10-run proof + fresh-clone verification.
@@ -41,6 +49,14 @@ exhibit/        ← model dir (GGUFs not committed)
 | `--primes` | 36/37/38 prime test |
 | `--test` | Run both configs, compare 4-byte delta |
 | `--build-only` | Compile only |
+
+## Verification Chain
+
+| Command | Does |
+|---|---|
+| `sync8` | Push both repos + verify 10/10 |
+| `diagnose8` | What is broken (if sync8 fails) |
+| `fresh8` | Clone from GitHub as a stranger, run, delete |
 
 ---
 
