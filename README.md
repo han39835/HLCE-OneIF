@@ -60,6 +60,50 @@ Requires: 2× AMD GPU (RDNA2 + RDNA3), Vulkan, glslangValidator, gcc, taskset, x
 | `--build-only` | Compile only | Binaries |
 | *(no flag)* | Full build + render | Wave, funnel, exhibit, VLM |
 
+## Tools
+
+Install the tools (one line each, paste into fish):
+
+| Word | Does |
+|---|---|
+| `proof8` | Run both GPUs, submit your 2 4-byte results to the public submissions repo |
+| `test8` | Run `--test` (compare both configs, show 4-byte delta) |
+| `speed8` | Visual bar chart: GPU parallel (700ns interleave) vs CPU linear (93000ns ceiling) |
+| `diagnose8` | What is broken: repos, tools, GPUs, source match, throne binary |
+
+### proof8
+
+```bash
+# Run from the repo directory (where right/right is built)
+proof8
+# Output: "benjamin: gpu1+gpu2 submitted"
+# Lands at: github.com/han39835/figure8-submissions/<your-name>/
+```
+
+### test8
+
+```bash
+test8
+# Runs: fish PublicBuild.fish --test
+# Output: LEFT identical, RIGHT divergent (or vice versa)
+```
+
+### speed8
+
+```bash
+speed8
+# Output: bar chart showing 1 Intel step = N AMD steps
+# 700ns interleave (AMD CAN) vs 93000ns ceiling (Intel CANNOT beat)
+```
+
+### diagnose8
+
+```bash
+diagnose8
+# Output: repos, tools, GPUs, source match, throne binary
+# If anything says FAIL or MISSING, that is your problem
+```
+
 ## Repo Structure
 
 ```
