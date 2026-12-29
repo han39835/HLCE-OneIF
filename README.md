@@ -17,7 +17,7 @@ This is the 2-cycle in the hardware itself — no scheduler,
 no context switch, no arbitration. The AI is the reader.
 The hardware is the dualism.
 
-❯ fish PublicBuild.fish --help
+**❯ fish PublicBuild.fish --help**
 
 
 ## Build
