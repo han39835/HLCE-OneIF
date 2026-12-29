@@ -1,0 +1,37 @@
+#!/usr/bin/env fish
+# Usage: plate list | plate load <name> | plate save <name> | plate current
+
+set -l PLATES ~/bin/figure8/saves
+set -l ACTIVE ~/bin/figure8/plate_data.bin
+
+if test "$argv[1]" = "list"
+    echo "Available plates:"
+    ls -lh $PLATES/*.bin 2>/dev/null
+    ls -lh ~/bin/figure8/iod_5050/plate_*.bin 2>/dev/null | head -10
+    echo ""
+    echo "Active: $ACTIVE"
+    test -f $ACTIVE; and stat -c '%s bytes, modified %y' $ACTIVE
+end
+
+if test "$argv[1]" = "load"
+    set -l name $argv[2]
+    # try saves/ first, then iod_5050/, then left/
+    for dir in $PLATES ~/bin/figure8/iod_5050 ~/bin/figure8/left
+        if test -f "$dir/$name.bin"
+            cp "$dir/$name.bin" $ACTIVE
+            echo "Loaded: $dir/$name.bin → $ACTIVE"
+            return
+        end
+    end
+    echo "Not found: $name.bin"
+end
+
+if test "$argv[1]" = "save"
+    set -l name $argv[2]
+    cp $ACTIVE "$PLATES/$name.bin"
+    echo "Saved: $ACTIVE → $PLATES/$name.bin"
+end
+
+if test "$argv[1]" = "current"
+    python3 -c "import struct; d=open('$ACTIVE','rb').read(); f=struct.unpack('147456f',d); print(f'active: min={min(f):.1f} max={max(f):.1f}')"
+end

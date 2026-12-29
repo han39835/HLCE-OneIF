@@ -10,9 +10,6 @@
 #define H 1080
 #define PI 3.14159265358979
 #define PLATE_FLOATS 147456
-#define MODEL "~/bin/llama.cpp/models/qwen3-vl/Qwen3VL-8B-Instruct-Q4_K_M.gguf"
-#define MMProj "~/bin/llama.cpp/models/qwen3-vl/mmproj-Qwen3VL-8B-Instruct-F16.gguf"
-#define LLM_BIN "~/bin/llama.cpp/build/bin/llama-cli"
 
 typedef VkResult (VKAPI_PTR *PFN_vkCreateSwapchainKHR)(VkDevice, const VkSwapchainCreateInfoKHR*, const VkAllocationCallbacks*, VkSwapchainKHR*);
 typedef VkResult (VKAPI_PTR *PFN_vkGetSwapchainImagesKHR)(VkDevice, VkSwapchainKHR, uint32_t*, VkImage*);

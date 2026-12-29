@@ -3,16 +3,54 @@ set -l NAME benjamin
 set -l REPO https://github.com/han39835/figure8-submissions.git
 set -l T (mktemp -d)
 git clone --quiet $REPO $T/s
-mkdir -p $T/s/$NAME
-cd ~/bin/figure8
+set -l ORIGIN (basename (pwd))
+mkdir -p $T/s/$NAME/$ORIGIN
+
 env FIG8_GPU=6600 ./right/right 2>/dev/null
-xxd -p right_cycle.txt > $T/s/$NAME/gpu1.txt 2>/dev/null
+xxd -p right_cycle.txt > $T/s/$NAME/$ORIGIN/gpu1.txt 2>/dev/null
 env FIG8_GPU=7600 ./right/right 2>/dev/null
-xxd -p right_cycle.txt > $T/s/$NAME/gpu2.txt 2>/dev/null
+xxd -p right_cycle.txt > $T/s/$NAME/$ORIGIN/gpu2.txt 2>/dev/null
+
+cp plate_data.bin $T/s/$NAME/$ORIGIN/chord.bin 2>/dev/null
+cp loop.bin $T/s/$NAME/$ORIGIN/loop.bin 2>/dev/null
+xxd -p cycle.txt > $T/s/$NAME/$ORIGIN/cycle.txt 2>/dev/null
+xxd -p right_cycle.txt > $T/s/$NAME/$ORIGIN/right_cycle.txt 2>/dev/null
+
+python3 -c "
+import struct
+f = struct.unpack('147456f', open('plate_data.bin','rb').read())
+per_plate = []
+for i in range(36):
+    chunk = f[i*4096:(i+1)*4096]
+    per_plate.append(f'{min(chunk):.2f}..{max(chunk):.2f}')
+with open('$T/s/$NAME/$ORIGIN/chord_stats.txt','w') as fh:
+    fh.write(f'chord: 36 plates x 4096 floats\n')
+    fh.write(f'global: min={min(f):.2f} max={max(f):.2f}\n')
+    fh.write(f'cycle: {open(\"cycle.txt\",\"rb\").read().hex()}\n')
+    fh.write(f'right: {open(\"right_cycle.txt\",\"rb\").read().hex()}\n')
+    fh.write(f'\nper-plate ranges:\n')
+    for i, r in enumerate(per_plate):
+        fh.write(f'  plate {i:2d}: {r}\n')
+" 2>/dev/null
+
+if test -f test4byte.fish
+    fish test4byte.fish > $T/s/$NAME/$ORIGIN/test4byte.txt 2>&1
+end
+if test -f testprimes.fish
+    fish testprimes.fish > $T/s/$NAME/$ORIGIN/testprimes.txt 2>&1
+end
+
+if test -f /tmp/dino_clip.mp4
+    cp /tmp/dino_clip.mp4 $T/s/$NAME/$ORIGIN/flipbook.mp4 2>/dev/null
+end
+if test -f exhibit/vlm_response.txt
+    cp exhibit/vlm_response.txt $T/s/$NAME/$ORIGIN/vlm_response.txt 2>/dev/null
+end
+
 cd $T/s
 git add $NAME/
-git commit -m "$NAME: $(date +%Y-%m-%d)"
+git commit -m "$NAME/$ORIGIN: $(date +%Y-%m-%d)"
 git push
 cd /
 rm -rf $T
-echo "$NAME: gpu1+gpu2 submitted"
+echo "$NAME/$ORIGIN: submitted"

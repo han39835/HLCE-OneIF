@@ -1,0 +1,12 @@
+#!/usr/bin/env fish
+set src $argv[1]
+set dest "gui/"
+if set -q argv[2]
+    set dest $argv[2]
+end
+cp "$src" ~/bin/thesis/PublicBuild/$dest/
+cd ~/bin/thesis/PublicBuild
+git add "$dest"(basename "$src")
+git commit -m "add (basename "$src")"
+git push
+echo "pushed: $src to PublicBuild/$dest/"
