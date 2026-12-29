@@ -19,7 +19,6 @@ The hardware is the dualism.
 
 ❯ fish PublicBuild.fish --help
 
-> **If your shell is fish:** run `bash` first. Do not translate.
 
 ## Build
 
