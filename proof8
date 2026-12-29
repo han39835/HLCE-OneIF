@@ -1,5 +1,5 @@
 #!/usr/bin/env fish
-set -l NAME benjamin
+set -l NAME han39835-JooQQer
 set -l REPO https://github.com/han39835/figure8-submissions.git
 set -l T (mktemp -d)
 git clone --quiet $REPO $T/s
