@@ -4,6 +4,8 @@ A GPU compute pipeline that folds 36-plate chords through a Vulkan
 compute shader, collapses the result to a 4-byte signature, and
 renders 144-frame sustain cycles.
 
+❯ fish PublicBuild.fish --help
+
 ## What this does
 
 Standard AI inference collapses. The output terminates.
