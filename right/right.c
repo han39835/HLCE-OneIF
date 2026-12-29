@@ -266,7 +266,6 @@ int main(void) {
     uint32_t pc_data[1] = { count };
     vkCmdPushConstants(cmd, pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 4, pc_data);
 
-    uint32_t groups = (count + 255) / 256;
     vkCmdDispatch(cmd, 1, 1, 1);
     vkEndCommandBuffer(cmd);
 

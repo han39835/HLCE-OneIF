@@ -327,7 +327,7 @@ int main(void) {
 
             system("rm -rf /tmp/dino_frames && mkdir -p /tmp/dino_frames");
 
-            for (int fi = 0; fi < 74; fi++) {
+            for (int fi = 0; fi < 24; fi++) {
                 int f = (f_start + fi) % 144;
                 float ffill;
                 if (f <= 72) {
@@ -370,10 +370,10 @@ int main(void) {
                     fputc(((uint8_t*)m)[px*4+0], pf2);
                 }
                 fclose(pf2);
-                vkUnmapMemory(dev, m);
+                vkUnmapMemory(dev, rb_mem);
             }
 
-            system("ffmpeg -y -framerate 37 -i /tmp/dino_frames/f%03d.ppm -c:v libx264 -pix_fmt yuv420p /tmp/dino_clip.mp4 2>/dev/null");
+            system("ffmpeg -y -framerate 12 -i /tmp/dino_frames/f%03d.ppm -c:v libx264 -pix_fmt yuv420p /tmp/dino_clip.mp4 2>/dev/null");
 
             FILE *sf = fopen("/tmp/dino_ask.sh", "w");
             if (sf) {
