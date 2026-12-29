@@ -160,11 +160,11 @@ int main(int argc, char **argv) {
     FILE *pd = fopen("plate_data.bin", "rb");
     if (pd) {
         size_t got = fread(mapped, 4, 147456, pd);
-        printf("plate_data.bin: %zu floats loaded\n", got);
+        printf("chord: %zu floats loaded\n", got);
         fclose(pd);
     } else {
         for (int i = 0; i < 147456; i++) mapped[i] = (float)(i % 256);
-        printf("no plate_data.bin, using gradient\n");
+        printf("no chord, using gradient\n");
     }
         float *hot = malloc(147456 * sizeof(float));
     for (int n = 0; n < 36; n++) {
@@ -195,7 +195,7 @@ int main(int argc, char **argv) {
         vkFreeCommandBuffers(dev, cp0, 1, &cmd0);
         vkDestroyCommandPool(dev, cp0, NULL);
     }
-    printf("plate copied to play_buf\n");
+    printf("chord copied to play_buf\n");
     VkBuffer hot_buf; VkDeviceMemory hot_mem;
     create_buffer(dev, &mem, 147456 * 4,
                   VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,

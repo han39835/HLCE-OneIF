@@ -222,11 +222,11 @@ int main(void)
     FILE *pd = fopen("plate_data.bin", "rb");
     if (pd) {
         size_t got = fread(mapped, 4, W * H, pd);
-        printf("plate_data.bin: %zu px\n", got);
+        printf("chord: %zu px\n", got);
         fclose(pd);
     } else {
         for (int i = 0; i < W * H; i++) mapped[i] = 0;
-        printf("no plate_data.bin, zeros\n");
+        printf("no chord, zeros\n");
     }
 
     vkUnmapMemory(dev, sm);

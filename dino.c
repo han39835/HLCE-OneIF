@@ -190,7 +190,7 @@ int main(void) {
     /* --- Initial plate upload --- */
     {
         FILE *f = fopen("plate_data.bin", "rb");
-        if (!f) { fprintf(stderr, "MISSING: plate_data.bin\n"); return 1; }
+        if (!f) { fprintf(stderr, "MISSING: plate_data.bin (chord)\n"); return 1; }
         fseek(f, 0, SEEK_END);
         long fsize = ftell(f);
         fseek(f, 0, SEEK_SET);
@@ -215,7 +215,7 @@ int main(void) {
         vkFreeCommandBuffers(dev, cp0, 1, &c0);
         vkDestroyCommandPool(dev, cp0, NULL);
     }
-    printf("plate uploaded\n");
+    printf("chord uploaded\n");
 
     /* --- Shader + pipeline --- */
     size_t spv_sz;
@@ -294,13 +294,13 @@ int main(void) {
                     vkc(vkEndCommandBuffer(cmd));
                     vkc(vkQueueSubmit(q, 1, &(VkSubmitInfo){.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cmd}, NULL));
                     vkc(vkQueueWaitIdle(q));
-                    printf("plate reloaded (%ld bytes)\n", sz);
+                    printf("chord reloaded (%ld bytes)\n", sz);
                 } else {
-                    fprintf(stderr, "plate_data.bin too large: %ld\n", sz);
+                    fprintf(stderr, "chord file too large: %ld\n", sz);
                     fclose(pf);
                 }
             } else {
-                fprintf(stderr, "R: no plate_data.bin\n");
+                fprintf(stderr, "R: no chord file\n");
             }
         }
 
