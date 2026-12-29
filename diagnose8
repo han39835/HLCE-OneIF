@@ -1,0 +1,73 @@
+#!/usr/bin/env fish
+
+echo "=== diagnose8 ==="
+
+echo "--- repos ---"
+for d in ~/bin/figure8 ~/bin/thesis/PublicBuild
+    if test -d $d/.git
+        echo "OK: $d"
+        cd $d
+        printf "  branch: %s\n" (git branch --show-current)
+        printf "  last:   %s\n" (git log -1 --oneline)
+        set -l dirty (git status --porcelain)
+        if test -n "$dirty"
+            echo "  DIRTY:"
+            git status --short
+        else
+            echo "  clean"
+        end
+        cd -
+    else
+        echo "MISSING: $d"
+    end
+end
+
+echo ""
+echo "--- tools ---"
+for t in glslangValidator gcc taskset xxd ffmpeg python3 fish
+    if command -q $t
+        echo "OK: $t"
+    else
+        echo "MISSING: $t"
+    end
+end
+
+echo ""
+echo "--- GPUs ---"
+lspci | grep -i vga
+
+echo ""
+echo "--- source match (private vs public) ---"
+set -l FILES PublicBuild.fish testprimes.fish camera.c fma_bench.c wave.comp wave_funnel.comp left/left.c left/left.comp right/right.c right/right.comp
+set -l bad 0
+for f in $FILES
+    set -l a (md5sum ~/bin/figure8/$f 2>/dev/null | cut -d" " -f1)
+    set -l b (md5sum ~/bin/thesis/PublicBuild/$f 2>/dev/null | cut -d" " -f1)
+    if test "$a" = "$b"
+        echo "OK: $f"
+    else
+        echo "DIFF: $f"
+        set bad (math $bad + 1)
+    end
+end
+
+echo ""
+echo "--- throne ---"
+if test -f ~/bin/thesis/PublicBuild/throne/throne
+    echo "OK: throne binary present"
+    if test -x ~/bin/thesis/PublicBuild/throne/throne
+        echo "OK: executable"
+    else
+        echo "FAIL: not executable"
+    end
+else
+    echo "MISSING: throne/throne"
+end
+
+if test $bad -gt 0
+    echo ""
+    echo "=== diagnose8: $bad file(s) differ. Run sync8 ==="
+else
+    echo ""
+    echo "=== diagnose8: all clear ==="
+end

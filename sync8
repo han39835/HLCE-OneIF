@@ -1,0 +1,2 @@
+#!/usr/bin/env fish
+cd ~/bin/figure8 && git add -A && git diff --cached --quiet || git commit -m "current" && git push && cd ~/bin/thesis/PublicBuild && cp ~/bin/figure8/{PublicBuild.fish,testprimes.fish,camera.c,dino.c,fma_bench.c,wave.comp,wave_funnel.comp,THESIS.md,thesis.md,CONSOLIDATION.md} . && cp ~/bin/figure8/left/{left.c,left.comp} left/ && cp ~/bin/figure8/right/{right.c,right.comp} right/ && cp ~/bin/figure8/throne/throne throne/ && git add -A && git diff --cached --quiet || git commit -m "sync" && git push && fish PublicBuild.fish --diverge

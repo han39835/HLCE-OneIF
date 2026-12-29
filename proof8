@@ -1,0 +1,18 @@
+#!/usr/bin/env fish
+set -l NAME benjamin
+set -l REPO https://github.com/han39835/figure8-submissions.git
+set -l T (mktemp -d)
+git clone --quiet $REPO $T/s
+mkdir -p $T/s/$NAME
+cd ~/bin/figure8
+env FIG8_GPU=6600 ./right/right 2>/dev/null
+xxd -p right_cycle.txt > $T/s/$NAME/gpu1.txt 2>/dev/null
+env FIG8_GPU=7600 ./right/right 2>/dev/null
+xxd -p right_cycle.txt > $T/s/$NAME/gpu2.txt 2>/dev/null
+cd $T/s
+git add $NAME/
+git commit -m "$NAME: $(date +%Y-%m-%d)"
+git push
+cd /
+rm -rf $T
+echo "$NAME: gpu1+gpu2 submitted"

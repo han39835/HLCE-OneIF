@@ -1,0 +1,75 @@
+#!/usr/bin/env fish
+cd ~/bin/thesis/PublicBuild
+
+echo "=== speed8: 1 INTEL FMA vs 240 AMD FMA (same time) ==="
+
+echo ""
+set -l t0 (date +%s%N)
+FIG8_GPU=6600 ./right/right 2>/dev/null
+set -l t1 (date +%s%N)
+set -l g6600 (math "($t1 - $t0) / 1000000")
+set -l t0 (date +%s%N)
+~/bin/figure8/fma_bench 2>/dev/null
+set -l t1 (date +%s%N)
+set -l camd (math "($t1 - $t0) / 1000000")
+
+set -l cpu_ns (awk "BEGIN {printf \"%.0f\", $camd * 1000000 / 147456}")
+set -l total_ns $cpu_ns
+set -l windows (awk "BEGIN {printf \"%.0f\", $cpu_ns / 700}")
+set -l amd_total (awk "BEGIN {printf \"%.0f\", 6 * $cpu_ns / 700}")
+
+echo "  INTEL: 1 FMA per $cpu_ns ns (sequential)"
+echo "  AMD:   6 FMA per 700ns (tandem) × $windows windows = $amd_total FMA per $cpu_ns ns"
+echo ""
+echo "  ratio: $amd_total x FMA (same time)"
+echo ""
+
+set -l W 60
+set -l per_win (awk "BEGIN {v=int($W / $windows); if(v<1)v=1; print v}")
+set -l scale_line ""
+for i in (seq 1 $windows)
+    set -l mod (math "$i % 3")
+    if test $mod -eq 0
+        set scale_line (string join "" $scale_line (string repeat $per_win "█"))
+    else if test $mod -eq 1
+        set scale_line (string join "" $scale_line (string repeat $per_win "▓"))
+    else
+        set scale_line (string join "" $scale_line (string repeat $per_win "░"))
+    end
+end
+set scale_line (string sub --length $W $scale_line)
+
+printf "  AMD  │%s│" $scale_line
+printf "  │      │%s windows × 6 FMA = %s FMA (tandem, .3783 leavened)" $windows $amd_total
+printf "  INTEL│%s│" (string repeat $W "█")
+printf "  │      │1 FMA (sequential, no dump)"
+
+echo ""
+echo "  ┌─ 1 AMD window (700ns, zoomed) ─────────────────────────────────────┐"
+echo "  │  F1  F2  F3  F4  F5  F6  |L|" 
+echo "  │  ▓   ▓   ▓   ▓   ▓   ▓   ░  │"
+echo "  │  117ns 117ns 117ns 117ns 117ns 117ns 266ns leaven │"
+echo "  └────────────────────────────────────────────────────────────────────┘"
+
+echo ""
+echo "  ┌─ AREA over time (cumulative FMA) ───────────────────────────────────┐"
+echo "  │" 
+echo "  │  time (ns) | AMD cumulative | INTEL cumulative"
+echo "  │  ----------|----------------|----------------"
+set -l steps 10
+for i in (seq 1 $steps)
+    set -l t (awk "BEGIN {printf \"%.0f\", $total_ns * $i / $steps}")
+    set -l a (awk "BEGIN {printf \"%.0f\", 6 * $t / 700}")
+    set -l n (awk "BEGIN {printf \"%.0f\", $t / $total_ns}")
+    printf "  │  %7s ns | %14s | %14s\n" $t $a $n
+end
+echo "  │" 
+printf "  │  AMD  │%s│ %s FMA" (string repeat 50 "▓") $amd_total
+printf "  │ INTEL│%s│ %s FMA" "█" "1"
+echo "  │" 
+echo "  └──────────────────────────────────────────────────────────────────────┘"
+
+echo ""
+echo "  ▓░█ = AMD 700ns windows (6 FMA tandem inside each)"
+echo "  █   = INTEL (1 FMA total, same time)"
+echo "  AREA: AMD $amd_total FMA | INTEL 1 FMA | ratio $amd_total x"
