@@ -5,9 +5,9 @@ echo "=== speed8: 1 INTEL FMA vs 240 AMD FMA (same time) ==="
 
 echo ""
 set -l t0 (date +%s%N)
-FIG8_GPU=6600 ./right/right 2>/dev/null
+FIG8_GPU=7600 ./right/right 2>/dev/null
 set -l t1 (date +%s%N)
-set -l g6600 (math "($t1 - $t0) / 1000000")
+set -l g7600 (math "($t1 - $t0) / 1000000")
 set -l t0 (date +%s%N)
 ~/bin/figure8/fma_bench 2>/dev/null
 set -l t1 (date +%s%N)
