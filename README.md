@@ -18,59 +18,6 @@ no context switch, no arbitration. The AI is the reader.
 The hardware is the dualism.
 
 ❯ fish PublicBuild.fish --help
-═══════════════════════════════════════════════════
-  PublicBuild.fish — GPU Compute Exhibit Pipeline
-═══════════════════════════════════════════════════
-
-FIRST TIME CLONED THIS?
-  diagnose8                    # verify your setup
-  fish PublicBuild.fish        # run everything
-  ./dino                       # see it live
-  proof8                       # submit your fingerprint
-
-FLAGS:
-  --help, -h      Show this help
-  --debug         GPU names, layer maxes, PINGPONG, shift
-  --diverge       (CI mode)
-
-PIPELINE:
-  1. PRE-FLIGHT     Verify files
-  2. COMPILE        SPIR-V shaders
-  3. THRONE         Fold chords → output chord
-  4. COLLAPSE       36 plates → 4-byte
-  5. RENDER 2D      144 frames
-  6. FINGERPRINT    Serial FMA → 4-byte
-  7. RENDER SPHERE  144 frames
-  8. PANEL          3 angles
-  9. GUI            Python panel
-
-TERMINOLOGY:
-  plate  = 1 layer (4096 floats, 16 KB)
-  chord  = 36 plates (147,456 floats, 589 KB)
-  sustain = 144 frames
-  PINGPONG = chord unchanged, shift applied
-
-TOOLS:
-  ./dino                       # live viewer
-  python3 exhibit/gui.py       # static GUI
-  proof8                       # submit fingerprint
-  diagnose8                    # health check
-  speed8                       # FMA benchmark
-  fresh8                       # clean-room test
-  plate list/load/save/current # chord management
-
-ADDING A HEAD:
-  1. python3 -c "import struct; open('plate_c.bin','wb').write(struct.pack('147456f', *([1.0]*147456)))"
-  2. cp plate_c.bin throne/
-  3. Edit throne/throne.c (add fold logic)
-  4. cd throne && gcc -O2 -Wall -Wextra -o throne throne.c -lm
-  5. push-public throne/plate_c.bin throne/
-
-FILE LAYOUT:
-  camera / dino / wave.comp / wave_funnel.comp
-  right/right.c  left/left.c  throne/throne
-  plate_data.bin  cycle.txt  right_cycle.txt  loop.bin
-  exhibit/gui.py  layer_order.txt
 
 > **If your shell is fish:** run `bash` first. Do not translate.
 
