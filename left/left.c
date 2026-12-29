@@ -358,10 +358,8 @@ int main(void)
 
     const char *mode_str = getenv("FIG8_MODE");
     uint32_t mode = (mode_str && strcmp(mode_str, "0") == 0) ? 0 : 1;
-    uint32_t pc_data[2] = { FRAME_PIXELS, mode };
     printf("FIG8_MODE: %u (%s)\n", mode, mode == 1 ? "SUM, substrate-dependent" : "MAX, order-independent");
 
-    uint32_t groups = (FRAME_PIXELS + 255) / 256;
     vkCmdDispatch(cmd, layers, 1, 1);  // 36 work groups = 36 layers
     vkEndCommandBuffer(cmd);
 

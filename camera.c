@@ -286,7 +286,6 @@ int main(int argc, char **argv) {
         /* ─── SINGLE FRAME (orbit mode) ─── */
         int frame = 0;
         float fill = 1.0f;
-        float t = 0.0f;
         float analytic = 1.0f;
 
         vkBeginCommandBuffer(wave_cmd, &cbbi);
@@ -295,8 +294,8 @@ int main(int argc, char **argv) {
 
         if (mode_funnel) {
                         // egg tip + slow orbit
-            float anim_az = (float)frame / 144.0f * 6.28318f;
             float anim_el = cam_el;
+            float anim_az = (float)frame / 144.0f * 6.28318f;
             float push_data[7] = { fill, (float)frame, 0.04f, 0.0f, analytic, anim_az, anim_el };
             vkCmdPushConstants(wave_cmd, wave_pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 28, push_data);
             vkCmdDispatch(wave_cmd, 1920, 1080, 1);
@@ -357,7 +356,6 @@ int main(int argc, char **argv) {
         float analytic = 1.0f - 2.0f * fabsf(sinf(t) * sinf(t * 0.5f) * sinf(t * 0.5f));
 
         if (mode_funnel) {
-            float anim_az = (float)frame / 144.0f * 6.28318f;
             float push_data[7] = { fill, (float)frame, 0.04f, 0.0f, analytic, cam_az, cam_el };
             vkCmdPushConstants(wave_cmd, wave_pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 28, push_data);
             vkCmdDispatch(wave_cmd, 1920, 1080, 1);
