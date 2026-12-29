@@ -24,6 +24,7 @@ static void vkc(VkResult r) { if (r != VK_SUCCESS) { fprintf(stderr, "VK error %
 static float cam_az = 0.0f, cam_el = 0.3f;
 static double last_mx, last_my;
 static int dragging = 0;
+static int p_busy = 0;
 
 static void cb_cursor(GLFWwindow *w, double x, double y) {
     (void)w;
@@ -44,8 +45,8 @@ static void cb_key(GLFWwindow *w, int key, int sc, int action, int mods) {
     (void)w; (void)sc; (void)mods;
     if (action == GLFW_PRESS && key == GLFW_KEY_ESCAPE)
         glfwSetWindowShouldClose(w, 1);
-    if (action == GLFW_PRESS && key == GLFW_KEY_P)
-        dragging = 99;
+    if (action == GLFW_PRESS && key == GLFW_KEY_P && !p_busy)
+    dragging = 99;
     if (action == GLFW_PRESS && key == GLFW_KEY_R)
         dragging = 98;
 }
@@ -316,6 +317,7 @@ int main(void) {
         /* --- P key: flipbook + ask LLM --- */
         if (dragging == 99) {
             dragging = 0;
+            p_busy = 1;
 
             uint32_t left_4b = 0, right_4b = 0;
             FILE *lf = fopen("cycle.txt", "rb");
@@ -327,7 +329,23 @@ int main(void) {
 
             system("rm -rf /tmp/dino_frames && mkdir -p /tmp/dino_frames");
 
-            for (int fi = 0; fi < 24; fi++) {
+            FILE *waitf = fopen("/tmp/dino_wait.sh", "w");
+            if (waitf) {
+                fprintf(waitf, "#!/bin/sh\n");
+                fprintf(waitf, "echo '=== P PRESSED ==='\n");
+                fprintf(waitf, "echo 'rendering 38-frame flipbook...'\n");
+                fprintf(waitf, "echo 'left:  0x%08x'\n", left_4b);
+                fprintf(waitf, "echo 'right: 0x%08x'\n", right_4b);
+                fprintf(waitf, "echo 'wait ~10s...'\n");
+                fprintf(waitf, "sleep 12\n");
+                fprintf(waitf, "echo 'done'\n");
+                fclose(waitf);
+                chmod("/tmp/dino_wait.sh", 0755);
+            }
+            system("kitty --title dino-wait sh /tmp/dino_wait.sh &");
+
+            for (int fi = 0; fi < 38; fi++) {
+                glfwPollEvents();
                 int f = (f_start + fi) % 144;
                 float ffill;
                 if (f <= 72) {
@@ -373,21 +391,21 @@ int main(void) {
                 vkUnmapMemory(dev, rb_mem);
             }
 
-            system("ffmpeg -y -framerate 12 -i /tmp/dino_frames/f%03d.ppm -c:v libx264 -pix_fmt yuv420p /tmp/dino_clip.mp4 2>/dev/null");
+            system("ffmpeg -y -framerate 19 -i /tmp/dino_frames/f%03d.ppm -c:v libx264 -pix_fmt yuv420p /tmp/dino_clip.mp4 2>/dev/null");
 
             FILE *sf = fopen("/tmp/dino_ask.sh", "w");
             if (sf) {
                 fprintf(sf, "#!/bin/sh\n");
                 fprintf(sf, "echo \"=== dino flipbook ===\"\n");
-                fprintf(sf, "echo \"LEFT:  0x%%08x\"\n", left_4b);
-                fprintf(sf, "echo \"RIGHT: 0x%%08x\"\n", right_4b);
-                fprintf(sf, "echo \"frames: %d..%d (37 collapse + 37 decollapse)\"\n", f_start, (f_start+73)%144);
-                fprintf(sf, "echo \"clip: /tmp/dino_clip.mp4 (2s @ 37fps)\"\n");
+                fprintf(sf, "echo \"LEFT:  0x%08x\"\n", left_4b);
+                fprintf(sf, "echo \"RIGHT: 0x%08x\"\n", right_4b);
+                fprintf(sf, "echo \"frames: %d..%d\"\n", f_start, (f_start+37)%144);
+                fprintf(sf, "echo \"clip: /tmp/dino_clip.mp4 (2s @ 19fps)\"\n");
                 fprintf(sf, "echo \"\"\n");
                 fprintf(sf, "printf \"ask> \"; read q\n");
                 fprintf(sf, "if [ -n \"$q\" ]; then\n");
                 fprintf(sf, "  echo \"\"\n");
-                fprintf(sf, "  %s -m %s --mmproj %s --video /tmp/dino_clip.mp4 -p \"left=0x%%08x right=0x%%08x. 74-frame flipbook. %%s\" -t 2 -ngl 0 2>/dev/null\n",
+                fprintf(sf, "  %s -m %s --mmproj %s --video /tmp/dino_clip.mp4 -p \"left=0x%08x right=0x%08x. 38-frame flipbook. %%s\" -t 2 -ngl 0 2>/dev/null\n",
                     LLM_BIN, MODEL, MMProj, left_4b, right_4b);
                 fprintf(sf, "fi\n");
                 fprintf(sf, "echo \"\"\n");
@@ -397,7 +415,8 @@ int main(void) {
                 chmod("/tmp/dino_ask.sh", 0755);
             }
             system("kitty --title dino-ask sh /tmp/dino_ask.sh &");
-        }
+            p_busy = 0;
+            }
 
         /* --- Normal render --- */
         float fill;
