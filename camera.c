@@ -86,7 +86,7 @@ int main(int argc, char **argv) {
         vkGetPhysicalDeviceProperties(devs[i], &p);
         printf("GPU %u: %s\n", i, p.deviceName);
     const char *want = getenv("FIG8_RENDER_GPU");
-    if (!want) want = getenv("FIG8_GPU");
+    if (!want) want = getenv("FIG8_ENGINE");
     if (want && strstr(p.deviceName, want)) { gpu = devs[i]; break; }}
     if (!gpu) gpu = devs[0];
 

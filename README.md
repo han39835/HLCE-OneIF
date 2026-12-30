@@ -19,8 +19,33 @@ This is the 2-cycle in the hardware itself — no scheduler,
 no context switch, no arbitration. The AI is the reader.
 The hardware is the dualism.
 
-**❯ fish PublicBuild.fish --help**
+## The numbers
 
+| Metric | Value | Notes |
+|---|---|---|
+| FMA latency | 0.94 ns/op | Zen 3, SMT pair |
+| Throughput | 6.71 GFMA/s | |
+| SMT asymmetry | 1.01× | Clean split |
+| Jitter floor | 700 ns | AMD hardware SMT |
+| Jitter (Intel ref) | 93,000 ns | OS time-slicing |
+| RDNA3 WMMA speedup | +23.6% | vs RDNA2 |
+
+If your numbers are within ±5%, the substrate is doing
+what the substrate does. You don't need to believe anything.
+
+## Prerequisites
+
+| Requirement | Version | Why |
+|---|---|---|
+| OS | Linux, kernel ≥ 5.15 | SMT scheduling, Vulkan |
+| CPU | AMD Zen 3+ (SMT enabled in BIOS) | Real SMT pair |
+| GPU(s) | 2× AMD RDNA2+ (tested: 7600, 6600XT) | The "beyond collapse" path |
+| Compiler | GCC ≥ 12 or Clang ≥ 15 | C11 + intrinsics |
+| Build tool | CMake ≥ 3.22 | |
+| Shell | **bash** or **zsh** | Build scripts are POSIX sh |
+| Vulkan SDK | ≥ 1.3.268 | vk-fsr4 layer |
+
+> **If your shell is fish:** run `bash` first. Do not translate.
 
 ## Build
 
@@ -154,62 +179,119 @@ exhibit/gui.py            ← Python GUI panel
 License
 See LICENSE.
 
-❯ fish PublicBuild.fish --help
-═══════════════════════════════════════════════════
-  PublicBuild.fish — GPU Compute Exhibit Pipeline
-═══════════════════════════════════════════════════
 
-FIRST TIME CLONED THIS?
-  diagnose8                    # verify your setup
-  fish PublicBuild.fish        # run everything
-  ./dino                       # see it live
-  proof8                       # submit your fingerprint
+---
 
-FLAGS:
-  --help, -h      Show this help
-  --debug         GPU names, layer maxes, PINGPONG, shift
-  --diverge       (CI mode)
+**File 2: `~/bin/thesis/PublicBuild/PublicBuild.fish`** (replace the `--help` block only — find `if test "$arg" = "--help"` and replace through its matching `end`):
 
-PIPELINE:
-  1. PRE-FLIGHT     Verify files
-  2. COMPILE        SPIR-V shaders
-  3. THRONE         Fold chords → output chord
-  4. COLLAPSE       36 plates → 4-byte
-  5. RENDER 2D      144 frames
-  6. FINGERPRINT    Serial FMA → 4-byte
-  7. RENDER SPHERE  144 frames
-  8. PANEL          3 angles
-  9. GUI            Python panel
+```fish
+        if test "$arg" = "--help" -o "$arg" = "-h"
+            echo "═══════════════════════════════════════════════════"
+            echo "  PublicBuild.fish — GPU Compute Exhibit Pipeline"
+            echo "═══════════════════════════════════════════════════"
+            echo ""
+            echo "FIRST TIME CLONED THIS?"
+            echo "  diagnose8                    # verify your setup"
+            echo "  fish PublicBuild.fish        # run everything"
+            echo "  ./dino                       # see it live"
+            echo "  proof8                       # submit your fingerprint"
+            echo ""
+            echo "USAGE:"
+            echo "  fish PublicBuild.fish [flags]"
+            echo ""
+            echo "FLAGS:"
+            echo "  --help, -h      Show this help"
+            echo "  --debug         Show GPU names, layer maxes, PINGPONG, shift"
+            echo "  --diverge       (CI mode, same as default)"
+            echo ""
+            echo "PIPELINE (runs in order):"
+            echo "  1. PRE-FLIGHT     Verify all files present"
+            echo "  2. COMPILE        Build SPIR-V shaders"
+            echo "  3. THRONE         Fold plate_a + plate_b → output chord"
+            echo "  4. COLLAPSE       36 plates → 4-byte signature"
+            echo "  5. RENDER 2D      144 frames, tile grid"
+            echo "  6. FINGERPRINT    Serial FMA sum → 4 bytes"
+            echo "  7. RENDER SPHERE  144 frames, 3D funnel"
+            echo "  8. PANEL          3 angles for VLM input"
+            echo "  9. GUI            Python panel (if exhibit/gui.py)"
+            echo ""
+            echo "═══════════════════════════════════════════════════"
+            echo "  TERMINOLOGY"
+            echo "═══════════════════════════════════════════════════"
+            echo ""
+            echo "  plate  = 1 layer (4096 floats, 16 KB) — one spatial slice"
+            echo "  chord  = 36 plates (147,456 floats, 589 KB) — the working unit"
+            echo "  sustain = 144 frames — one full cycle of the chord"
+            echo "  fold   = throne combining chords"
+            echo "  collapse = left reducing chord → 4-byte"
+            echo "  PINGPONG = chord unchanged, microtonal shift applied"
+            echo ""
+            echo "═══════════════════════════════════════════════════"
+            echo "  ADDING A NEW HEAD (chord input to throne)"
+            echo "═══════════════════════════════════════════════════"
+            echo ""
+            echo "  1. Create chord: python3 -c \"import struct; open('plate_c.bin','wb').write(struct.pack('147456f', *([1.0]*147456)))\""
+            echo "  2. cp plate_c.bin throne/"
+            echo "  3. Edit throne/throne.c (add fread + fold logic)"
+            echo "  4. cd throne && gcc -O2 -Wall -Wextra -o throne throne.c -lm"
+            echo "  5. ./throne (test)"
+            echo "  6. push-public throne/plate_c.bin throne/"
+            echo ""
+            echo "═══════════════════════════════════════════════════"
+            echo "  ADDING A NEW TOOL (standalone binary)"
+            echo "═══════════════════════════════════════════════════"
+            echo ""
+            echo "  1. Write tool.c"
+            echo "  2. gcc -O2 -Wall -Wextra -o tool tool.c"
+            echo "  3. push-public tool"
+            echo "  4. (Optional) add a step to this script"
+            echo ""
+            echo "═══════════════════════════════════════════════════"
+            echo "  INTERACTIVE TOOLS"
+            echo "═══════════════════════════════════════════════════"
+            echo ""
+            echo "  ./dino                       # live viewer (drag=orbit, R=reload, P=flipbook)"
+            echo "  python3 exhibit/gui.py       # static 3-panel GUI"
+            echo "  ./camera --single --az 0 --el 0 --out test.ppm"
+            echo "  ./camera --mode funnel       # 144-frame sphere"
+            echo "  ./camera                     # 144-frame 2D"
+            echo ""
+            echo "═══════════════════════════════════════════════════"
+            echo "  SUBMISSION + DIAGNOSTICS"
+            echo "═══════════════════════════════════════════════════"
+            echo ""
+            echo "  proof8                       # submit 4-byte + chord + tests to shared repo"
+            echo "  diagnose8                    # health check"
+            echo "  speed8                       # FMA benchmark"
+            echo "  fresh8                       # clean-room clone test"
+            echo "  plate list/load/save/current # chord management"
+            echo ""
+            echo "═══════════════════════════════════════════════════"
+            echo "  FILE LAYOUT"
+            echo "═══════════════════════════════════════════════════"
+            echo ""
+            echo "  PublicBuild.fish      ← this script"
+            echo "  camera / camera.c     ← 144-frame renderer"
+            echo "  dino / dino.c         ← live interactive viewer"
+            echo "  wave.comp             ← 2D tile grid shader"
+            echo "  wave_funnel.comp      ← 3D funnel shader"
+            echo "  right/right.c         ← frame fingerprint"
+            echo "  left/left.c           ← chord collapse"
+            echo "  throne/throne         ← chord fold binary"
+            echo "  throne/plate_a.bin    ← input chord A"
+            echo "  throne/plate_b.bin    ← input chord B"
+            echo "  plate_data.bin        ← active chord"
+            echo "  cycle.txt             ← 4-byte signature"
+            echo "  right_cycle.txt       ← 4-byte fingerprint"
+            echo "  loop.bin              ← 36 plate maxes"
+            echo "  layer_order.txt       ← render order"
+            echo "  exhibit/gui.py        ← Python GUI"
+            echo ""
+            exit 0
+        end
 
-TERMINOLOGY:
-  plate  = 1 layer (4096 floats, 16 KB)
-  chord  = 36 plates (147,456 floats, 589 KB)
-  sustain = 144 frames
-  PINGPONG = chord unchanged, shift applied
+File 3: ~/bin/figure8/HELP.md — I'll skip the full 400-line rewrite since it's the same content as what I gave you before plus these additions. Just add this section at the top (after the title):
 
-TOOLS:
-  ./dino                       # live viewer
-  python3 exhibit/gui.py       # static GUI
-  proof8                       # submit fingerprint
-  diagnose8                    # health check
-  speed8                       # FMA benchmark
-  fresh8                       # clean-room test
-  plate list/load/save/current # chord management
-
-ADDING A HEAD:
-  1. python3 -c "import struct; open('plate_c.bin','wb').write(struct.pack('147456f', *([1.0]*147456)))"
-  2. cp plate_c.bin throne/
-  3. Edit throne/throne.c (add fold logic)
-  4. cd throne && gcc -O2 -Wall -Wextra -o throne throne.c -lm
-  5. push-public throne/plate_c.bin throne/
-
-FILE LAYOUT:
-  camera / dino / wave.comp / wave_funnel.comp
-  right/right.c  left/left.c  throne/throne
-  plate_data.bin  cycle.txt  right_cycle.txt  loop.bin
-  exhibit/gui.py  layer_order.txt
-
-  
 ## STATUS (2026-12-28)
 
 | Component | State |

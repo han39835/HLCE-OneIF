@@ -10,6 +10,13 @@
 #define H 1080
 #define PI 3.14159265358979
 #define PLATE_FLOATS 147456
+/* CPU-side mirror of the 37-frame VLM window (i8, downsampled to 240x135 to keep it small)*/
+#define MIRROR_W 240
+#define MIRROR_H 135
+#define MIRROR_FRAME (MIRROR_W * MIRROR_H)          /* 32,400 bytes */
+#define MIRROR_SLOTS 37
+static uint8_t cpu_ring[MIRROR_SLOTS][MIRROR_FRAME];
+static volatile int cpu_ring_ready = 0;
 
 typedef VkResult (VKAPI_PTR *PFN_vkCreateSwapchainKHR)(VkDevice, const VkSwapchainCreateInfoKHR*, const VkAllocationCallbacks*, VkSwapchainKHR*);
 typedef VkResult (VKAPI_PTR *PFN_vkGetSwapchainImagesKHR)(VkDevice, VkSwapchainKHR, uint32_t*, VkImage*);
@@ -119,7 +126,7 @@ int main(void) {
     }
 
     VkSurfaceFormatKHR sf = { .format = VK_FORMAT_B8G8R8A8_UNORM, .colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR };
-    VkSwapchainCreateInfoKHR scic = { .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, .surface = surf, .minImageCount = 2, .imageFormat = sf.format, .imageColorSpace = sf.colorSpace, .imageExtent = {W, H}, .imageArrayLayers = 1, .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE, .preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR, .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, .presentMode = VK_PRESENT_MODE_MAILBOX_KHR, .clipped = VK_TRUE };
+    VkSwapchainCreateInfoKHR scic = { .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, .surface = surf, .minImageCount = 2, .imageFormat = sf.format, .imageColorSpace = sf.colorSpace, .imageExtent = {W, H}, .imageArrayLayers = 1, .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE, .preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR, .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, .presentMode = VK_PRESENT_MODE_FIFO_RELAXED_KHR, .clipped = VK_TRUE };
     VkSwapchainKHR swap;
     vkc(pfnCreateSwapchain(dev, &scic, NULL, &swap));
     uint32_t scN = 0;
@@ -213,10 +220,26 @@ int main(void) {
         vkDestroyCommandPool(dev, cp0, NULL);
     }
     printf("chord uploaded\n");
+    FILE *lf4 = fopen("cycle.txt", "rb");
+    if (lf4) {
+        uint32_t l4b;
+        fread(&l4b, 4, 1, lf4); fclose(lf4);
+        cam_az = (float)(l4b & 0xFFFF) / 65535.0f * 6.28318f;
+        cam_el = (float)((l4b >> 16) & 0xFFFF) / 65535.0f * 3.0f - 1.5f;
+        printf("4byte camera: 0x%08x az=%.2f el=%.2f\n", l4b, cam_az, cam_el);
+    }
+    FILE *lf = fopen("cycle.txt", "rb");
+    if (lf) {
+        uint32_t l4b;
+        fread(&l4b, 4, 1, lf); fclose(lf);
+        cam_az = (float)(l4b & 0xFFFF) / 65535.0f * 6.28318f;
+        cam_el = (float)((l4b >> 16) & 0xFFFF) / 65535.0f * 3.0f - 1.5f;
+        printf("4byte camera: 0x%08x → az=%.2f el=%.2f\n", l4b, cam_az, cam_el);
+    }
 
     /* --- Shader + pipeline --- */
     size_t spv_sz;
-    uint32_t *spv = load_spv("wave_funnel.comp.spv", &spv_sz);
+    uint32_t *spv = load_spv("funnel/wave_funnel.comp.spv", &spv_sz);
     VkShaderModule cmod;
     vkc(vkCreateShaderModule(dev, &(VkShaderModuleCreateInfo){.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=spv_sz,.pCode=spv}, NULL, &cmod));
 
@@ -416,20 +439,21 @@ int main(void) {
             }
 
         /* --- Normal render --- */
+        int shape_frame = (frame + 73) % 144;
         float fill;
-        if (frame <= 72) {
-            if (frame < 30)       fill = 1.0f - (frame / 30.0f) * 0.34f;
-            else if (frame < 50)  fill = 0.66f - ((frame - 30) / 20.0f) * 0.33f;
-            else if (frame < 62)  fill = 0.528f - ((frame - 50) / 12.0f) * 0.25f;
-            else                  fill = 0.278f - ((frame - 62) / 10.0f) * 0.278f;
+        if (shape_frame <= 72) {
+            if (shape_frame < 30)       fill = 1.0f - (shape_frame / 30.0f) * 0.34f;
+            else if (shape_frame < 50)  fill = 0.66f - ((shape_frame - 30) / 20.0f) * 0.33f;
+            else if (shape_frame < 62)  fill = 0.528f - ((shape_frame - 50) / 12.0f) * 0.25f;
+            else                  fill = 0.278f - ((shape_frame - 62) / 10.0f) * 0.278f;
         } else {
-            int f2 = frame - 72;
+            int f2 = shape_frame - 72;
             if (f2 < 10)          fill = (f2 / 10.0f) * 0.278f;
             else if (f2 < 22)     fill = 0.278f + ((f2 - 10) / 12.0f) * 0.25f;
             else if (f2 < 42)     fill = 0.528f + ((f2 - 22) / 20.0f) * 0.33f;
             else                  fill = 0.66f + ((f2 - 42) / 29.0f) * 0.34f;
         }
-        float t = (float)frame / 144.0f * PI;
+        float t = (float)shape_frame / 144.0f * PI;
         float analytic = 1.0f - 2.0f * fabsf(sinf(t) * sinf(t * 0.5f) * sinf(t * 0.5f));
 
         vkc(vkResetCommandPool(dev, cp, 0));
@@ -437,7 +461,7 @@ int main(void) {
 
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cpipe);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cpl, 0, 1, &cds, 0, NULL);
-        float push_data[7] = { fill, (float)frame, 0.04f, 0.0f, analytic, cam_az, cam_el };
+        float push_data[7] = { fill, (float)shape_frame, 0.04f, 0.0f, analytic, cam_az, cam_el };
         vkCmdPushConstants(cmd, cpl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 28, push_data);
         vkCmdDispatch(cmd, W, H, 1);
 

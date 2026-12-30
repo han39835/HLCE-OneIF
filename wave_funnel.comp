@@ -1,50 +1,53 @@
 #version 450
-layout(push_constant) uniform WaveParams {
+layout(push_constant) uniform PC {
     float fill;
     float frame;
     float ramp;
-    uint  layer;
+    float layer;
     float analytic;
     float cam_az;
     float cam_el;
-} params;
+    float offset_x;
+} pc;
 layout(set=0, binding=0) readonly buffer Plate { float data[]; };
 layout(set=0, binding=1) writeonly buffer Output { uint pixels[]; };
+
 void main() {
-    uint x = gl_GlobalInvocationID.x;
+    int x = int(gl_GlobalInvocationID.x) + int(pc.offset_x);
+    if (x < 0 || x >= 1920) { pixels[gl_GlobalInvocationID.y * 1920u + gl_GlobalInvocationID.x] = (0xFFu << 24) | (0x14u << 16) | (0x08u << 8) | 0x05u; return; }
     uint y = gl_GlobalInvocationID.y;
-    float u = float(x) / 1919.0 * 2.0 - 1.0;
-    float v = float(y) / 1079.0 * 2.0 - 1.0;
-    float ca = cos(params.cam_az), sa = sin(params.cam_az);
-    float ce = cos(params.cam_el);
+    float u = float(y) / 1079.0 * 2.0 - 1.0 + 0.3;
+    float v = float(x) / 1919.0 * 2.0 - 1.0;
+
+    float ca = cos(pc.cam_az), sa = sin(pc.cam_az);
+    float ce = cos(pc.cam_el);
     float z, r;
-    if (params.cam_el > 0.0) {
+    if (pc.cam_el > 0.0) {
         r = length(vec2(u, v)) * ce;
         z = r * r * 2.0 - 1.0;
     } else {
         z = u * ca - v * sa * 0.3;
         r = (u * sa + v * ca) * ce;
     }
-    float max_r = params.fill * 0.55;
+
+    float max_r = pc.fill * 0.55;
     float abs_r = abs(r);
     if (abs_r > max_r) {
-        pixels[y * 1920u + x] = (0xFFu << 24) | (0x14u << 16) | (0x08u << 8) | 0x05u;
+        pixels[y * 1920u + uint(x)] = (0xFFu << 24) | (0x14u << 16) | (0x08u << 8) | 0x05u;
         return;
     }
+
+    float angle = mod(atan(v, u) + pc.cam_az, 6.28318);
     float zc = clamp(z, -1.0, 1.0);
     float depth_t = clamp((zc + 1.0) * 0.5, 0.0, 1.0);
-    uint layer = min(uint(depth_t * 35.0), 35u);
-    float angle = atan(v, u) + params.cam_az;
-    uint px = min(uint((angle / 6.28318 + 0.5) * 63.0), 63u);
+    uint lyr = min(uint(depth_t * 35.0), 35u);
+    uint px = min(uint(angle / 6.28318 * 63.0), 63u);
     uint py = min(uint(abs_r / max(max_r, 0.001) * 63.0), 63u);
-    float val = data[layer * 4096u + py * 64u + px];
-
+    float val = data[lyr * 4096u + py * 64u + px];
+    if (val != val) val = 0.0;
 
     float norm = fract(val);
-    // wave_funnel.comp (line 41 area, after the norm line):
-
-
-    float t = params.frame / 144.0;
+    float t = pc.frame / 144.0;
     float fq = step(0.5, fract(norm * 4.0));
     float red_b   = (0.1 + 0.9 * t) * (0.5 + 0.5 * fq);
     float green_b = (1.0 - abs(t - 0.5) * 2.0) * norm * (0.3 + 0.7 * fq);
@@ -58,8 +61,9 @@ void main() {
     float rim = 1.0 - smoothstep(max_r - 0.04, max_r, abs_r);
     color = mix(color * 0.6, color, rim);
     color += vec3(0.05, 0.08, 0.15) * (1.0 - rim) * 0.5;
+
     uint rr = uint(clamp(color.r, 0.0, 1.0) * 255.0);
     uint gg = uint(clamp(color.g, 0.0, 1.0) * 255.0);
     uint bb = uint(clamp(color.b, 0.0, 1.0) * 255.0);
-    pixels[y * 1920u + x] = (0xFFu << 24) | (bb << 16) | (gg << 8) | rr;
+    pixels[y * 1920u + uint(x)] = (0xFFu << 24) | (bb << 16) | (gg << 8) | rr;
 }
