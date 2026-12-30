@@ -5,23 +5,20 @@
 #include <string.h>
 #include <math.h>
 #include <sys/stat.h>
-#include "llama.h"
 #include <pthread.h>
 #include <unistd.h>
 #include <stdint.h>
 #include <stdatomic.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <fcntl.h>
 
 static uint32_t left_4b_global = 0, right_4b_global = 0;
-static struct llama_model *g_model = NULL;
-static struct llama_context *g_ctx = NULL;
-static struct llama_sampler *g_sampler = NULL;
-static const struct llama_vocab *g_vocab = NULL;
 static volatile int vlm_trigger = 0;
 static volatile int vlm_busy = 0;
 static _Atomic uint32_t vlm_hash = 0;
-static char term_text[4096] = "";
-static volatile int term_show = 0;
 static pthread_t vlm_t;
+static int term_spawned = 0;
 
 #define W 1920
 #define H 1080
@@ -90,49 +87,14 @@ static uint32_t *load_spv(const char *path, size_t *out_size) {
     fclose(f); return data;
 }
 
-static void *vlm_thread(void *arg) {
+ static void *vlm_thread(void *arg) {
     (void)arg;
-    char model_path[512];
-    const char *home = getenv("HOME");
-    if (!home) { fprintf(stderr, "HOME unset\n"); return NULL; }
-    const char *env_model = getenv("FIG8_MODEL");
-    if (env_model) {
-        snprintf(model_path, sizeof(model_path), "%s", env_model);
-    } else {
-        snprintf(model_path, sizeof(model_path),
-            "%s/bin/llama.cpp/models/Qwen3-8B-Q4_K_M.gguf", home);
-    }
-    if (model_path[0] == '~') {
-        char tmp[512];
-        snprintf(tmp, sizeof(tmp), "%s", model_path + 1);
-        snprintf(model_path, sizeof(model_path), "%s%s", home, tmp);
-    }
-
     while (1) {
         if (!vlm_trigger) { usleep(100000); continue; }
         vlm_trigger = 0;
         if (vlm_busy) continue;
         vlm_busy = 1;
-        if (ring_idx < 37) { vlm_busy = 0; continue; }  // not enough frames yet
 
-        if (!g_model) {
-            printf("[vlm] loading model...\n");
-            struct llama_model_params mp = llama_model_default_params();
-            g_model = llama_model_load_from_file(model_path, mp);
-            if (!g_model) {
-                fprintf(stderr, "[vlm] model load failed: %s\n", model_path);
-                vlm_busy = 0;
-                p_busy = 0;
-                continue;
-            }
-            g_vocab = llama_model_get_vocab(g_model);
-            struct llama_context_params cp = llama_context_default_params();
-            cp.n_ctx = 4096;
-            cp.n_threads = 4;
-            g_ctx = llama_init_from_model(g_model, cp);
-            g_sampler = llama_sampler_init_greedy();
-            printf("[vlm] model loaded, ctx ready\n");
-        }
         char prompt[8192];
         int off = 0;
         off += snprintf(prompt + off, sizeof(prompt) - off,
@@ -155,49 +117,24 @@ static void *vlm_thread(void *arg) {
         off += snprintf(prompt + off, sizeof(prompt) - off,
             "Describe the pattern. What changes frame to frame?");
 
-        llama_token tokens[4096];
-        int n_tokens = llama_tokenize(g_vocab, prompt, strlen(prompt), tokens, 4096, 1, 0);
-        {
-            struct llama_batch batch = llama_batch_init(n_tokens, 0, -1);
-            for (int i = 0; i < n_tokens; i++) {
-                batch.token[i] = tokens[i];
-                batch.pos[i] = i;
-                batch.seq_id[i] = 0;
-                batch.logits[i] = (i == n_tokens - 1) ? 1 : 0;
+        int fd = socket(AF_INET, SOCK_STREAM, 0);
+        struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(8080), .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+        if (connect(fd, (struct sockaddr*)&a, sizeof(a)) == 0) {
+            char req[8192];
+            int rlen = snprintf(req, sizeof(req), "{\"prompt\":\"%s\"}", prompt);
+            send(fd, req, rlen, 0);
+            char resp[4096] = {0}; int total = 0;
+            while (total < 4095) { int n = recv(fd, resp+total, 4095-total, 0); if (n<=0) break; total+=n; }
+            close(fd);
+            char *s = strstr(resp, "\"r\":\"");
+            if (s) { s += 5; char *e = strchr(s, '"'); if (e) *e = 0;
+                printf("[vlm] %s\n", s);
+
+                uint32_t h = 0; for (int i = 0; s[i]; i++) h = h*31 + (unsigned char)s[i];
+                vlm_hash = h;
             }
-            llama_decode(g_ctx, batch);
-            llama_batch_free(batch);
-        }
-
-        char response[1024] = {0};
-        int resp_len = 0;
-        for (int i = 0; i < 64; i++) {
-            llama_token tok = llama_sampler_sample(g_sampler, g_ctx, -1);
-            {
-                struct llama_batch b2 = llama_batch_init(1, 0, -1);
-                b2.token[0] = tok;
-                b2.pos[0] = n_tokens + i;
-                b2.seq_id[0] = 0;
-                b2.logits[0] = 1;
-                llama_decode(g_ctx, b2);
-                llama_batch_free(b2);
-            }
-            char piece[64];
-            int sz = llama_token_to_piece(g_vocab, tok, piece, sizeof(piece), 0, "");
-            if (sz > 0) strncat(response, piece, sizeof(response) - resp_len - 1);
-            resp_len += sz;
-            if (llama_vocab_is_eog(g_vocab, tok)) break;
-        }
-        printf("[vlm] response: %s\n", response);
-        snprintf(term_text, sizeof(term_text), "%s", response);
-        term_show = 1;
-
-        uint32_t h = 0;
-        for (int i = 0; i < resp_len; i++) h = h * 31 + (unsigned char)response[i];
-        vlm_hash = h;
-
-        vlm_busy = 0;
-        p_busy = 0;
+        } else { printf("[vlm] server not running\n"); }
+        vlm_busy = 0; p_busy = 0;
     }
     return NULL;
 }
@@ -514,12 +451,6 @@ int main(int argc, char **argv) {
         FILE *rf = fopen("right_cycle.txt", "rb");
         if (rf) { fread(&right_4b_global, 4, 1, rf); fclose(rf); }
         printf("left=0x%08x right=0x%08x\n", left_4b_global, right_4b_global);
-        cam_az = (float)(left_4b_global & 0xFFFF) / 65535.0f * 6.28318f;
-        cam_el = (float)((left_4b_global >> 16) & 0xFFFF) / 65535.0f * 100.0f - 50.0f;
-    cam_az = 2.34f + 0.3f;
-    cam_el = -0.3f;
-        cam_az = 2.34f + 0.3f;
-        cam_el = -0.3f;
     }
 
     /* === shader + pipelines === */
@@ -587,62 +518,24 @@ int main(int argc, char **argv) {
         NULL, &cpipe_ovl));
 
     printf("pipelines OK (both)\n");
-    // Terminal window
-    #define TERM_W 1920
-    #define TERM_H 200
-    static GLFWwindow *term_win = NULL;
-    static VkSwapchainKHR term_swap = VK_NULL_HANDLE;
-    static VkImage *term_imgs = NULL;
-    static uint32_t term_n = 0;
-    static VkImageView *term_views = NULL;
-    static VkBuffer term_buf; static VkDeviceMemory term_mem;
-    static uint8_t *term_buf_map = NULL;
-    glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-    glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
-    term_win = glfwCreateWindow(TERM_W, TERM_H, "term", NULL, NULL);
-    if (term_win) {
-        glfwSetWindowPos(term_win, 0, H - TERM_H);
-        glfwHideWindow(term_win);
-        VkSurfaceKHR term_surf;
-        vkc(glfwCreateWindowSurface(inst, term_win, NULL, &term_surf));
-        VkSurfaceFormatKHR tsf = { .format = VK_FORMAT_B8G8R8A8_UNORM, .colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR };
-        VkSwapchainCreateInfoKHR tsc = {
-            .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
-            .surface = term_surf, .minImageCount = 2,
-            .imageFormat = tsf.format, .imageColorSpace = tsf.colorSpace,
-            .imageExtent = { TERM_W, TERM_H }, .imageArrayLayers = 1,
-            .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-            .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
-            .preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
-            .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
-            .presentMode = VK_PRESENT_MODE_FIFO_RELAXED_KHR, .clipped = VK_TRUE
-        };
-        vkc(pfnCreateSwapchain(dev, &tsc, NULL, &term_swap));
-        pfnGetSwapchainImages(dev, term_swap, &term_n, NULL);
-        term_imgs = malloc(term_n * sizeof(VkImage));
-        pfnGetSwapchainImages(dev, term_swap, &term_n, term_imgs);
-        term_views = malloc(term_n * sizeof(VkImageView));
-        for (uint32_t i = 0; i < term_n; i++) {
-            VkImageViewCreateInfo ivc = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-                .image = term_imgs[i], .viewType = VK_IMAGE_VIEW_TYPE_2D,
-                .format = tsf.format, .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
-            vkc(vkCreateImageView(dev, &ivc, NULL, &term_views[i]));
-        }
-        VkBufferCreateInfo tbc = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = TERM_W * TERM_H * 4, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
-        vkc(vkCreateBuffer(dev, &tbc, NULL, &term_buf));
-        VkMemoryRequirements tmr;
-        vkGetBufferMemoryRequirements(dev, term_buf, &tmr);
-        VkMemoryAllocateInfo tma = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = tmr.size };
-        for (uint32_t i = 0; i < mp.memoryTypeCount; i++)
-            if ((tmr.memoryTypeBits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) { tma.memoryTypeIndex = i; break; }
-        vkc(vkAllocateMemory(dev, &tma, NULL, &term_mem));
-        vkc(vkBindBufferMemory(dev, term_buf, term_mem, 0));
-        vkc(vkMapMemory(dev, term_mem, 0, TERM_W * TERM_H * 4, 0, (void**)&term_buf_map));
-        printf("terminal window ready\n");
-    }
-
 
     pthread_create(&vlm_t, NULL, vlm_thread, NULL);
+    int tlog_fd = open("/tmp/figure8_term.log", O_WRONLY|O_CREAT|O_TRUNC, 0644);
+    if (tlog_fd < 0) exit(1);
+    dup2(tlog_fd, 1);
+        /* Real terminal: tee stdout to a log, spawn xterm on P */
+    FILE *term_log = fopen("/tmp/figure8_term.log", "w");
+    if (!term_log) exit(1);
+    int log_fd = fileno(term_log);
+    int orig_stdout = dup(1);
+        /* Override printf to tee */
+    int orig_fd = dup(1);
+    int pipe_fds[2];
+    pipe(pipe_fds);
+    /* Actually simplest: just freopen to a pty... no. Just use a wrapper. */
+
+    /* When P is pressed, spawn xterm showing live tail */
+    int term_spawned = 0;
 
     VkCommandPool cp;
     vkc(vkCreateCommandPool(dev, &(VkCommandPoolCreateInfo){.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,.queueFamilyIndex=qf,.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT}, NULL, &cp));
@@ -722,6 +615,18 @@ int main(int argc, char **argv) {
 
         if (dragging == 99) {
             dragging = 0;
+            if (!term_spawned) {
+                pid_t pid = fork();
+                if (pid == 0) {
+                    execlp("kitty", "kitty",
+                        "--title", "figure8-term",
+                        "--override", "initial_window_width=160",
+                        "--override", "initial_window_height=25",
+                        "-e", "tail", "-f", "/tmp/figure8_term.log",
+                        (char*)NULL);
+                }
+                term_spawned = 1;
+            }
             p_busy = 1;
             uint32_t left_4b = 0, right_4b = 0;
             FILE *lf = fopen("cycle.txt", "rb");
@@ -733,6 +638,21 @@ int main(int argc, char **argv) {
             right_4b_global = right_4b;
             vlm_trigger = 1;
             printf("frames %d..%d, model thinking...\n", f_start, (f_start+37)%144);
+            fflush(stdout);
+
+            /* Spawn xterm at bottom if not already running */
+            if (!term_spawned) {
+                pid_t pid = fork();
+                if (pid == 0) {
+                    execlp("xterm", "xterm",
+                        "-geometry", "1920x50+0+1080",
+                        "-bg", "black", "-fg", "green",
+                        "-e", "tail", "-f", "/tmp/figure8_term.log",
+                        (char*)NULL);
+                    _exit(1);
+                }
+                term_spawned = 1;
+            }
         }
         int shape_frame = (frame + 73) % 144;
         float fill;
@@ -751,12 +671,16 @@ int main(int argc, char **argv) {
         float t = (float)shape_frame / 144.0f * PI;
         float analytic = 1.0f - 2.0f * fabsf(sinf(t) * sinf(t * 0.5f) * sinf(t * 0.5f));
 
-        float pd_drv[8] = { fill, (float)shape_frame, 0.04f, 0.0f, analytic, cam_az, cam_el, 0.0f };
-        //pd_drv[5] += (float)(left_4b_global & 0xFFFF) / 65535.0f * 0.5f;
-        //pd_drv[6] += (float)((left_4b_global >> 16) & 0xFFFF) / 65535.0f * 0.3f;
-        //pd_drv[4] += (float)(right_4b_global & 0xFF) / 255.0f * 0.2f;
-        if (vlm_hash != 0)
-            pd_drv[4] += (float)(vlm_hash & 0xFF) / 255.0f * 0.1f;
+        // 4-byte cursor: center = 0x8000, range = ±1.0
+        float lx = ((float)(left_4b_global & 0xFFFF) - 32768.0f) / 32768.0f;
+        float ly = ((float)((left_4b_global >> 16) & 0xFFFF) - 32768.0f) / 32768.0f;
+        float rx = ((float)(right_4b_global & 0xFFFF) - 32768.0f) / 32768.0f;
+        float ry = ((float)((right_4b_global >> 16) & 0xFFFF) - 32768.0f) / 32768.0f;
+
+        float cam_az_final = cam_az + lx * 0.5f + rx * 0.25f;
+        float cam_el_final = cam_el + ly * 0.3f + ry * 0.15f;
+
+        float pd_drv[8] = { fill, (float)shape_frame, 0.04f, 0.0f, analytic, cam_az_final, cam_el_final, 0.0f };
 
         vkc(vkResetCommandPool(dev, cp, 0));
         vkc(vkBeginCommandBuffer(cmd, &cbbi));
@@ -831,40 +755,6 @@ int main(int argc, char **argv) {
         uint32_t idx = imgIdx;
         VkPresentInfoKHR pi = { .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .swapchainCount = 1, .pSwapchains = &swap, .pImageIndices = &idx };
         vkc(pfnQueuePresent(q, &pi));
-        if (term_show && term_win) {
-            term_show = 0;
-            glfwShowWindow(term_win);
-            memset(term_buf_map, 0, TERM_W * TERM_H * 4);
-            int cx = 0, cy = 0;
-            for (const char *p = term_text; *p; p++) {
-                if (*p == '\n') { cx = 0; cy += 18; continue; }
-                if (cx + 8 > TERM_W) { cx = 0; cy += 18; }
-                if (cy + 16 > TERM_H) break;
-                for (int fy = 0; fy < 16; fy++)
-                    for (int fx = 0; fx < 8; fx++) {
-                        int sx = cx + fx, sy = cy + fy;
-                        if (sx < TERM_W && sy < TERM_H)
-                            term_buf_map[(sy * TERM_W + sx) * 4 + 2] = 255;
-                    }
-                cx += 9;
-            }
-            uint32_t tIdx;
-            if (pfnAcquireNextImage(dev, term_swap, 1000000, VK_NULL_HANDLE, VK_NULL_HANDLE, &tIdx) == VK_SUCCESS) {
-                vkc(vkResetCommandPool(dev, cp, 0));
-                vkc(vkBeginCommandBuffer(cmd, &cbbi));
-                VkBufferImageCopy tbic = { .bufferOffset = 0, .bufferRowLength = TERM_W, .bufferImageHeight = TERM_H, .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageOffset = {0,0,0}, .imageExtent = {TERM_W, TERM_H, 1} };
-                vkCmdCopyBufferToImage(cmd, term_buf, term_imgs[tIdx], VK_IMAGE_LAYOUT_UNDEFINED, 1, &tbic);
-                VkImageMemoryBarrier timb = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = term_imgs[tIdx], .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
-                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, NULL, 0, NULL, 1, &timb);
-                vkc(vkEndCommandBuffer(cmd));
-                vkc(vkQueueSubmit(q, 1, &(VkSubmitInfo){.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cmd}, fence));
-                vkc(vkWaitForFences(dev, 1, &fence, VK_TRUE, UINT64_MAX));
-                vkc(vkResetFences(dev, 1, &fence));
-                uint32_t tidx = tIdx;
-                VkPresentInfoKHR tpi = { .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .swapchainCount = 1, .pSwapchains = &term_swap, .pImageIndices = &tidx };
-                vkc(pfnQueuePresent(q, &tpi));
-            }
-        }
 
     }
 
@@ -907,15 +797,7 @@ int main(int argc, char **argv) {
     vkDestroyDevice(dev, NULL);
     vkDestroyDevice(dev_ovl, NULL);
     vkDestroyInstance(inst, NULL);
-    if (term_win) {
-        vkUnmapMemory(dev, term_mem);
-        for (uint32_t i = 0; i < term_n; i++) vkDestroyImageView(dev, term_views[i], NULL);
-        vkDestroySwapchainKHR(dev, term_swap, NULL);
-        vkDestroyBuffer(dev, term_buf, NULL);
-        vkFreeMemory(dev, term_mem, NULL);
-        free(term_imgs); free(term_views);
-        glfwDestroyWindow(term_win);
-    }
+
     glfwDestroyWindow(win);
     glfwTerminate();
     free(spv); free(qfps); free(pds); free(scImgs);
