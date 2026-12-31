@@ -64,36 +64,40 @@ def run_pipeline():
         if os.path.isfile(f):
             os.remove(f)
 
-    cmds = [
-        f"cd {FIG8} && rm -f wave_*.ppm funnel_*.ppm angle_*.ppm",
+    FUNNEL = os.path.join(FIG8, "funnel")
+    EXHIBIT = os.path.join(FIG8, "exhibit")
 
-        # TILES: non-funnel (pos<1 = single clean frame)
+    cmds = [
+        f"cd {FIG8} && rm -f wave_*.ppm",
+        f"cd {FUNNEL} && rm -f funnel_*.ppm",
+        f"cd {EXHIBIT} && rm -f angle_*.ppm",
+
+        # TILES: non-funnel (single clean frame)
         f"cd {FIG8} && ./camera",
         f"cd {FIG8} && ffmpeg -y -framerate 10 -i wave_%04d.ppm -c:v libx264 -pix_fmt yuv420p {VIDEO_TILES}",
         f"cd {FIG8} && rm -f wave_*.ppm",
 
         # SPHERE: funnel orbit at el=0.0 (circle)
-        f"cd {FIG8} && ./camera --mode funnel --az 0.785 --el 0.0",
-        f"cd {FIG8} && ffmpeg -y -framerate 10 -i funnel_%04d.ppm -c:v libx264 -pix_fmt yuv420p {VIDEO_SPHERE}",
-        f"cd {FIG8} && rm -f funnel_*.ppm",
+        f"cd {FUNNEL} && ../camera --mode funnel --az 0.785 --el 0.0",
+        f"cd {FUNNEL} && ffmpeg -y -framerate 10 -i funnel_%04d.ppm -c:v libx264 -pix_fmt yuv420p {VIDEO_SPHERE}",
+        f"cd {FUNNEL} && rm -f funnel_*.ppm",
 
         # HALLWAY: funnel orbit at el=0.5
-        f"cd {FIG8} && ./camera --mode funnel --el 0.5",
-        f"cd {FIG8} && ffmpeg -y -framerate 10 -i funnel_%04d.ppm -c:v libx264 -pix_fmt yuv420p {VIDEO_FUNNEL}",
-        f"cd {FIG8} && rm -f funnel_*.ppm",
+        f"cd {FUNNEL} && ../camera --mode funnel --el 0.5",
+        f"cd {FUNNEL} && ffmpeg -y -framerate 10 -i funnel_%04d.ppm -c:v libx264 -pix_fmt yuv420p {VIDEO_FUNNEL}",
+        f"cd {FUNNEL} && rm -f funnel_*.ppm",
 
-        # 3-panel static for VLM (el=0.0, three az values)
-        f"cd {FIG8} && ./camera --single --mode funnel --az 0.0 --el 0.0 --out angle_a.ppm",
-        f"cd {FIG8} && ./camera --single --mode funnel --az 1.0 --el 0.0 --out angle_b.ppm",
-        f"cd {FIG8} && ./camera --single --mode funnel --az 2.0 --el 0.0 --out angle_c.ppm",
-        f"cd {FIG8} && ffmpeg -y -i angle_a.ppm -i angle_b.ppm -i angle_c.ppm "
+        # 3-panel static for VLM
+        f"cd {EXHIBIT} && ../camera --single --mode funnel --az 0.0 --el 0.0 --out angle_a.ppm",
+        f"cd {EXHIBIT} && ../camera --single --mode funnel --az 1.0 --el 0.0 --out angle_b.ppm",
+        f"cd {EXHIBIT} && ../camera --single --mode funnel --az 2.0 --el 0.0 --out angle_c.ppm",
+        f"cd {EXHIBIT} && ffmpeg -y -i angle_a.ppm -i angle_b.ppm -i angle_c.ppm "
         f"-filter_complex \"[0:v]scale=1920:-1[a];[1:v]scale=1920:-1[b];[2:v]scale=1920:-1[c];"
         f"[a][b][c]vstack=inputs=3\" -update 1 {IMAGE}",
-        f"cd {FIG8} && rm -f angle_*.ppm",
-        f"ffmpeg -y -i {VIDEO_SPHERE} -vf 'select=eq(n\\,36)' -vframes 1 {EX}/vlm_3d.png",
-        f"ffmpeg -y -i {VIDEO_TILES} -vf 'select=eq(n\\,36)' -vframes 1 {EX}/vlm_3page.png",
-        f"ffmpeg -y -i {VIDEO_SPHERE} -vf 'select=eq(n\\,0)+eq(n\\,36)+eq(n\\,72)+eq(n\\,108),scale=960:540,tile=2x2' -frames:v 1 {EX}/wave_stacked.png",
-
+        f"cd {EXHIBIT} && rm -f angle_*.ppm",
+        f"ffmpeg -y -i {VIDEO_SPHERE} -vf 'select=eq(n\\,36)' -vframes 1 {EXHIBIT}/vlm_3d.png",
+        f"ffmpeg -y -i {VIDEO_TILES} -vf 'select=eq(n\\,36)' -vframes 1 {EXHIBIT}/vlm_3page.png",
+        f"ffmpeg -y -i {VIDEO_SPHERE} -vf 'select=eq(n\\,0)+eq(n\\,36)+eq(n\\,72)+eq(n\\,108),scale=960:540,tile=2x2' -frames:v 1 {EXHIBIT}/wave_stacked.png",
     ]
     for c in cmds:
         subprocess.run(c, shell=True, capture_output=True)
@@ -273,30 +277,28 @@ class App:
         threading.Thread(target=self._stream_vlm, args=(prompt,), daemon=True).start()
 
     def _stream_vlm(self, prompt):
-        if self.use_video.get():
-            media_args = []
-            for v in VIDEOS_3:
-                if os.path.isfile(v):
-                    media_args += ["--video", v]
-                else:
-                    print(f"[gui] missing: {v}")
-        else:
-            media_args = ["--image", IMAGE, "--image", os.path.join(EX, "vlm_3d.png")]
-        inner = (f"{LLAMA} -m {MODEL} --mmproj {MMPROJ} "
-                 f"{' '.join(media_args)} "
-                 f"-c 65536 -p \"{prompt}\" -n {self.max_tokens.get()} --temp 0")
-        self.proc = subprocess.Popen(["script", "-qfc", inner, "/dev/null"],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        while True:
-            line = self.proc.stdout.readline()
-            if not line:
-                break
-            self.root.after(0, lambda l=line: self.response.insert(tk.END, l))
-            self.root.after(0, lambda: self.response.see(tk.END))
-            if "[ Prompt:" in line:
-                break
-        self.proc.kill()
-        self.proc.wait()
+        import base64, json, urllib.request
+        img_path = IMAGE
+        if not os.path.isfile(img_path):
+            self.root.after(0, lambda: self.response.insert(tk.END, "\n[ERROR] no image\n"))
+            return
+        b64 = base64.b64encode(open(img_path, "rb").read()).decode()
+        body = json.dumps({
+            "messages": [{"role": "user", "content": [
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
+                {"type": "text", "text": prompt}
+            ]}],
+            "max_tokens": self.max_tokens.get()
+        }).encode()
+        req = urllib.request.Request("http://127.0.0.1:8080/v1/chat/completions",
+            data=body, headers={"Content-Type": "application/json"})
+        try:
+            resp = urllib.request.urlopen(req).read().decode()
+            content = json.loads(resp)["choices"][0]["message"]["content"]
+            self.root.after(0, lambda: self.response.insert(tk.END, content + "\n"))
+        except Exception as e:
+            self.root.after(0, lambda: self.response.insert(tk.END, f"\n[ERROR] {e}\n"))
+        self.root.after(0, lambda: self.response.see(tk.END))
         self.root.after(0, lambda: self.status.config(text="VLM: DONE", fg="green"))
 
     def on_kill(self):

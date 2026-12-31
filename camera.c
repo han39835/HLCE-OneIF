@@ -116,10 +116,11 @@ int main(int argc, char **argv) {
     printf("device ok\n");
 
     // near the top of main(), after includes:
-        int single = 0;
+    int single = 0;
     float cam_az = 0.0f, cam_el = 0.0f;
     const char *out_path = "orbit.ppm";
         int mode_funnel = 0;
+    int frame_override = -1;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--single") == 0) single = 1;
         else if (strcmp(argv[i], "--mode") == 0 && i+1 < argc) {
@@ -128,6 +129,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--az") == 0 && i+1 < argc) cam_az = atof(argv[++i]);
         else if (strcmp(argv[i], "--el") == 0 && i+1 < argc) cam_el = atof(argv[++i]);
         else if (strcmp(argv[i], "--out") == 0 && i+1 < argc) out_path = argv[++i];
+        else if (strcmp(argv[i], "--frame") == 0 && i+1 < argc) frame_override = atoi(argv[++i]);
     }
 
     /* Buffers */
@@ -284,9 +286,10 @@ int main(int argc, char **argv) {
 
     if (single) {
         /* ─── SINGLE FRAME (orbit mode) ─── */
-        int frame = 0;
-        float fill = 1.0f;
-        float analytic = 1.0f;
+        int frame = (frame_override >= 0) ? frame_override : 0;
+        float fill = 1.0f - (float)frame / 144.0f * 0.72f;
+        float t = (float)frame / 144.0f * 3.14159265f;
+        float analytic = 1.0f - 2.0f * fabsf(sinf(t) * sinf(t * 0.5f) * sinf(t * 0.5f));
 
         vkBeginCommandBuffer(wave_cmd, &cbbi);
         vkCmdBindPipeline(wave_cmd, VK_PIPELINE_BIND_POINT_COMPUTE, wave_pipe);
@@ -377,7 +380,7 @@ int main(int argc, char **argv) {
             vkQueueWaitIdle(q);
 
             char fname[64];
-            const char *prefix = mode_funnel ? "funnel_" : "wave_";
+            const char *prefix = mode_funnel ? "funnel/funnel_" : "wave_";
                 // then:
             snprintf(fname, sizeof(fname), "%s%04d.ppm", prefix, frame);
             FILE *ppm = fopen(fname, "wb");

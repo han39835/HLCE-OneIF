@@ -18,8 +18,9 @@ static volatile int vlm_trigger = 0;
 static volatile int vlm_busy = 0;
 static _Atomic uint32_t vlm_hash = 0;
 static pthread_t vlm_t;
-static int term_spawned = 0;
 
+
+#define TWIST 1
 #define W 1920
 #define H 1080
 #define W2 (W/2)
@@ -86,8 +87,135 @@ static uint32_t *load_spv(const char *path, size_t *out_size) {
     if (fread(data, 1, *out_size, f) != *out_size) { fclose(f); exit(1); }
     fclose(f); return data;
 }
+/* 5x7 bitmap font: 95 chars (ASCII 32-126), 7 rows each, bit 4 = leftmost pixel */
+static const uint8_t FONT5x7[95][7] = {
+    { 0, 0, 0, 0, 0, 0, 0}, /* 32 ' ' */
+    { 4, 4, 4, 4, 4, 0, 4}, /* 33 '!' */
+    {10,10, 0, 0, 0, 0, 0}, /* 34 '"' */
+    {10,10,31,10,31,10,10}, /* 35 '#' */
+    { 4,15,20,14, 5,30, 4}, /* 36 '$' */
+    {24,25, 2, 4, 8,19, 3}, /* 37 '%' */
+    {12,18,20, 8,21,18,13}, /* 38 '&' */
+    { 4, 4, 0, 0, 0, 0, 0}, /* 39 ''' */
+    { 2, 4, 8, 8, 8, 4, 2}, /* 40 '(' */
+    { 8, 4, 2, 2, 2, 4, 8}, /* 41 ')' */
+    { 0, 4,21,14,21, 4, 0}, /* 42 '*' */
+    { 0, 4, 4,31, 4, 4, 0}, /* 43 '+' */
+    { 0, 0, 0, 0, 4, 4, 8}, /* 44 ',' */
+    { 0, 0, 0,31, 0, 0, 0}, /* 45 '-' */
+    { 0, 0, 0, 0, 0, 4, 4}, /* 46 '.' */
+    { 1, 1, 2, 4, 8,16,16}, /* 47 '/' */
+    {14,17,19,21,25,17,14}, /* 48 '0' */
+    { 4,12, 4, 4, 4, 4,14}, /* 49 '1' */
+    {14,17, 1, 6, 8,16,31}, /* 50 '2' */
+    {30, 1, 1, 6, 1, 1,30}, /* 51 '3' */
+    { 2, 6,10,18,31, 2, 2}, /* 52 '4' */
+    {31,16,30, 1, 1,17,14}, /* 53 '5' */
+    {14,17,16,30,17,17,14}, /* 54 '6' */
+    {31, 1, 2, 4, 8, 8, 8}, /* 55 '7' */
+    {14,17,17,14,17,17,14}, /* 56 '8' */
+    {14,17,17,15, 1,17,14}, /* 57 '9' */
+    { 0, 4, 4, 0, 4, 4, 0}, /* 58 ':' */
+    { 0, 4, 4, 0, 4, 4, 8}, /* 59 ';' */
+    { 2, 4, 8,16, 8, 4, 2}, /* 60 '<' */
+    { 0, 0,31, 0,31, 0, 0}, /* 61 '=' */
+    { 8, 4, 2, 1, 2, 4, 8}, /* 62 '>' */
+    {14,17, 1, 2, 4, 0, 4}, /* 63 '?' */
+    {14,17,23,21,23,16,14}, /* 64 '@' */
+    {14,17,17,31,17,17,17}, /* 65 'A' */
+    {30,17,17,30,17,17,30}, /* 66 'B' */
+    {14,17,16,16,16,17,14}, /* 67 'C' */
+    {28,18,17,17,17,18,28}, /* 68 'D' */
+    {31,16,16,30,16,16,31}, /* 69 'E' */
+    {31,16,16,30,16,16,16}, /* 70 'F' */
+    {14,17,16,23,17,17,15}, /* 71 'G' */
+    {17,17,17,31,17,17,17}, /* 72 'H' */
+    {14, 4, 4, 4, 4, 4,14}, /* 73 'I' */
+    { 7, 2, 2, 2, 2,18,12}, /* 74 'J' */
+    {17,18,20,24,20,18,17}, /* 75 'K' */
+    {16,16,16,16,16,16,31}, /* 76 'L' */
+    {17,27,21,21,17,17,17}, /* 77 'M' */
+    {17,25,21,19,17,17,17}, /* 78 'N' */
+    {14,17,17,17,17,17,14}, /* 79 'O' */
+    {30,17,17,30,16,16,16}, /* 80 'P' */
+    {14,17,17,17,21,18,13}, /* 81 'Q' */
+    {30,17,17,30,20,18,17}, /* 82 'R' */
+    {15,16,16,14, 1, 1,30}, /* 83 'S' */
+    {31, 4, 4, 4, 4, 4, 4}, /* 84 'T' */
+    {17,17,17,17,17,17,14}, /* 85 'U' */
+    {17,17,17,17,17,10, 4}, /* 86 'V' */
+    {17,17,17,21,21,27,17}, /* 87 'W' */
+    {17,17,10, 4,10,17,17}, /* 88 'X' */
+    {17,17,10, 4, 4, 4, 4}, /* 89 'Y' */
+    {31, 1, 2, 4, 8,16,31}, /* 90 'Z' */
+    {14, 8, 8, 8, 8, 8,14}, /* 91 '[' */
+    {16,16, 8, 4, 2, 1, 1}, /* 92 '\' */
+    {14, 2, 2, 2, 2, 2,14}, /* 93 ']' */
+    { 4,10,17, 0, 0, 0, 0}, /* 94 '^' */
+    { 0, 0, 0, 0, 0, 0,31}, /* 95 '_' */
+    { 8, 4, 0, 0, 0, 0, 0}, /* 96 '`' */
+    { 0, 0,14, 1,15,17,15}, /* 97 'a' */
+    {16,16,30,17,17,17,30}, /* 98 'b' */
+    { 0, 0,14,17,16,17,14}, /* 99 'c' */
+    { 1, 1,15,17,17,17,15}, /* 100 'd' */
+    { 0, 0,14,17,31,16,14}, /* 101 'e' */
+    { 6, 9, 8,28, 8, 8, 8}, /* 102 'f' */
+    { 0, 0,15,17,15, 1,14}, /* 103 'g' */
+    {16,16,30,17,17,17,17}, /* 104 'h' */
+    { 4, 0,12, 4, 4, 4,14}, /* 105 'i' */
+    { 2, 0, 6, 2, 2,18,12}, /* 106 'j' */
+    {16,16,18,20,24,20,18}, /* 107 'k' */
+    {12, 4, 4, 4, 4, 4,14}, /* 108 'l' */
+    { 0, 0,26,21,21,21,21}, /* 109 'm' */
+    { 0, 0,30,17,17,17,17}, /* 110 'n' */
+    { 0, 0,14,17,17,17,14}, /* 111 'o' */
+    { 0, 0,30,17,30,16,16}, /* 112 'p' */
+    { 0, 0,15,17,15, 1, 1}, /* 113 'q' */
+    { 0, 0,22,25,16,16,16}, /* 114 'r' */
+    { 0, 0,15,16,14, 1,30}, /* 115 's' */
+    { 8, 8,30, 8, 8, 9, 6}, /* 116 't' */
+    { 0, 0,17,17,17,17,15}, /* 117 'u' */
+    { 0, 0,17,17,17,10, 4}, /* 118 'v' */
+    { 0, 0,17,17,21,21,10}, /* 119 'w' */
+    { 0, 0,17,10, 4,10,17}, /* 120 'x' */
+    { 0, 0,17,17,15, 1,14}, /* 121 'y' */
+    { 0, 0,31, 2, 4, 8,31}, /* 122 'z' */
+    { 2, 4, 4, 8, 4, 4, 2}, /* 123 '{' */
+    { 4, 4, 4, 4, 4, 4, 4}, /* 124 '|' */
+    { 8, 4, 4, 2, 4, 4, 8}, /* 125 '}' */
+    { 0, 8,21, 2, 0, 0, 0}  /* 126 '~' */
+};
 
- static void *vlm_thread(void *arg) {
+/* Render text into bottom 60 rows of a W×H RGBA buffer. Green on black. */
+        static void render_log_text(uint8_t *buf, int iw, int ih, const char *text, int len) {
+            int term_top = ih - 60;
+            int char_w = 6, char_h = 8;
+            int cols = iw / char_w;
+            int rows = 60 / char_h;
+            for (int y = term_top; y < ih; y++)
+                for (int x = 0; x < iw; x++) {
+                    uint8_t *px = buf + (y * iw + x) * 4;
+                    px[0] = 0; px[1] = 0; px[2] = 0; px[3] = 255;
+                }
+            int text_rows = (len + cols - 1) / cols;
+            int row_off = rows - text_rows;
+            for (int i = 0; i < len && i < rows * cols; i++) {
+                char c = text[i];
+                if (c < 32 || c > 126) c = ' ';
+                int row = row_off + (i / cols);
+                int col = i % cols;
+                int ox = col * char_w;
+                int oy = term_top + row * char_h;
+                const uint8_t *g = FONT5x7[c - 32];
+                for (int gy = 0; gy < 7; gy++)
+                    for (int gx = 0; gx < 5; gx++)
+                        if (g[gy] & (1 << (4 - gx))) {
+                            uint8_t *px = buf + ((oy + gy) * iw + (ox + gx)) * 4;
+                            px[0] = 0; px[1] = 255; px[2] = 0; px[3] = 255;
+                        }
+            }
+        }
+static void *vlm_thread(void *arg) {
     (void)arg;
     while (1) {
         if (!vlm_trigger) { usleep(100000); continue; }
@@ -95,45 +223,67 @@ static uint32_t *load_spv(const char *path, size_t *out_size) {
         if (vlm_busy) continue;
         vlm_busy = 1;
 
-        char prompt[8192];
+        char prompt[4096];
         int off = 0;
         off += snprintf(prompt + off, sizeof(prompt) - off,
-            "left=0x%08x right=0x%08x. 37-frame window, 6x6 grid per frame (0-255 luminance):\n",
+            "left=0x%08x right=0x%08x. 3-frame window, 6x6 grid per frame (0-255 luminance):",
             left_4b_global, right_4b_global);
-        for (int f = 0; f < 37; f++) {
-            int src = (ring_idx - 37 + f + 144) % 144;
+        for (int f = 0; f < 3; f++) {
+            int src = (ring_idx - 3 + f + 144) % 144;
             uint8_t *frame = cpu_ring[src % MIRROR_SLOTS];
-            off += snprintf(prompt + off, sizeof(prompt) - off, "f%d:", f);
+            off += snprintf(prompt + off, sizeof(prompt) - off, " f%d:", f);
             for (int gy = 0; gy < 6; gy++)
                 for (int gx = 0; gx < 6; gx++) {
                     int sum = 0;
-                    for (int dy = 0; dy < 22; dy++)
+                     for (int dy = 0; dy < 22; dy++)
                         for (int dx = 0; dx < 40; dx++)
                             sum += frame[(gy*22+dy) * MIRROR_W + gx*40+dx];
                     off += snprintf(prompt + off, sizeof(prompt) - off, " %3d", sum / 880);
                 }
-            off += snprintf(prompt + off, sizeof(prompt) - off, "\n");
         }
         off += snprintf(prompt + off, sizeof(prompt) - off,
-            "Describe the pattern. What changes frame to frame?");
+            " Describe the pattern. What changes frame to frame?");
 
         int fd = socket(AF_INET, SOCK_STREAM, 0);
+        struct timeval tv = { .tv_sec = 30, .tv_usec = 0 };
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(8080), .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
         if (connect(fd, (struct sockaddr*)&a, sizeof(a)) == 0) {
-            char req[8192];
-            int rlen = snprintf(req, sizeof(req), "{\"prompt\":\"%s\"}", prompt);
-            send(fd, req, rlen, 0);
-            char resp[4096] = {0}; int total = 0;
-            while (total < 4095) { int n = recv(fd, resp+total, 4095-total, 0); if (n<=0) break; total+=n; }
+            char body[4096];
+            int blen = snprintf(body, sizeof(body),
+                "{\"messages\":[{\"role\":\"user\",\"content\":\"%s\"}],\"max_tokens\":128,\"temperature\":0}",
+                prompt);
+            char hdr[256];
+            int hlen = snprintf(hdr, sizeof(hdr),
+                "POST /v1/chat/completions HTTP/1.1\r\n"
+                "Host: 127.0.0.1:8080\r\n"
+                "Content-Type: application/json\r\n"
+                "Content-Length: %d\r\n"
+                "Connection: close\r\n\r\n", blen);
+            send(fd, hdr, hlen, 0);
+            send(fd, body, blen, 0);
+            char resp[65536] = {0}; int total = 0;
+            while (total < 65535) {
+                int n = recv(fd, resp+total, 65535-total, 0);
+                if (n <= 0) break;
+                total += n;
+            }
+            resp[total] = 0;
             close(fd);
-            char *s = strstr(resp, "\"r\":\"");
-            if (s) { s += 5; char *e = strchr(s, '"'); if (e) *e = 0;
+            char *s = strstr(resp, "\"content\":\"");
+            if (s) {
+                s += 11;
+                char *e = s;
+                while (*e && *e != '"') { if (*e == '\\' && *(e+1) == '"') e++; e++; }
+                *e = 0;
                 printf("[vlm] %s\n", s);
-
                 uint32_t h = 0; for (int i = 0; s[i]; i++) h = h*31 + (unsigned char)s[i];
                 vlm_hash = h;
-            }
-        } else { printf("[vlm] server not running\n"); }
+            } else { printf("[vlm] no content\n"); }
+        } else {
+            close(fd);
+            printf("[vlm] server not running\n");
+        }
         vlm_busy = 0; p_busy = 0;
     }
     return NULL;
@@ -270,7 +420,7 @@ int main(int argc, char **argv) {
         .minImageCount = min_imgs,
         .imageFormat = sf.format,
         .imageColorSpace = sf.colorSpace,
-        .imageExtent = { W, H },
+        .imageExtent = { W, H},
         .imageArrayLayers = 1,
         .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
         .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
@@ -325,7 +475,7 @@ int main(int argc, char **argv) {
     }
     VkBuffer rb_buf; VkDeviceMemory rb_mem;
     {
-    VkBufferCreateInfo bc = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = FRAME_SIZE, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
+    VkBufferCreateInfo bc = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = FRAME_SIZE, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
     vkc(vkCreateBuffer(dev, &bc, NULL, &rb_buf));
     VkMemoryRequirements mr;
     vkGetBufferMemoryRequirements(dev, rb_buf, &mr);
@@ -516,26 +666,10 @@ int main(int argc, char **argv) {
     vkc(vkCreateComputePipelines(dev_ovl, VK_NULL_HANDLE, 1,
         &(VkComputePipelineCreateInfo){.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,.layout=cpl_ovl,.stage={.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=cmod_ovl,.pName="main"}},
         NULL, &cpipe_ovl));
-
+    pthread_create(&vlm_t, NULL, vlm_thread, NULL);
     printf("pipelines OK (both)\n");
 
-    pthread_create(&vlm_t, NULL, vlm_thread, NULL);
-    int tlog_fd = open("/tmp/figure8_term.log", O_WRONLY|O_CREAT|O_TRUNC, 0644);
-    if (tlog_fd < 0) exit(1);
-    dup2(tlog_fd, 1);
-        /* Real terminal: tee stdout to a log, spawn xterm on P */
-    FILE *term_log = fopen("/tmp/figure8_term.log", "w");
-    if (!term_log) exit(1);
-    int log_fd = fileno(term_log);
-    int orig_stdout = dup(1);
-        /* Override printf to tee */
-    int orig_fd = dup(1);
-    int pipe_fds[2];
-    pipe(pipe_fds);
-    /* Actually simplest: just freopen to a pty... no. Just use a wrapper. */
 
-    /* When P is pressed, spawn xterm showing live tail */
-    int term_spawned = 0;
 
     VkCommandPool cp;
     vkc(vkCreateCommandPool(dev, &(VkCommandPoolCreateInfo){.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,.queueFamilyIndex=qf,.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT}, NULL, &cp));
@@ -556,104 +690,75 @@ int main(int argc, char **argv) {
 
 
     printf("RUNNING. drag=orbit  P=ask  R=reload  ESC=quit\n");
-    vlm_trigger = 1;  // pre-load model before main loop
+        /* === Redirect stdout to log file === */
+    {
+        int log_fd = open("/tmp/figure8_term.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        dup2(log_fd, 1);
+        close(log_fd);
+    }
+    setbuf(stdout, NULL);
+    const double FRAME_TIME = 1.0 / 74.0;
+    double last_t = glfwGetTime();
+    static int frame_counter = 0;
 
     while (!glfwWindowShouldClose(win)) {
+        /* === 74 FPS gate === */
+        double now = glfwGetTime();
+        double elapsed = now - last_t;
+        if (elapsed < FRAME_TIME) {
+            usleep((useconds_t)((FRAME_TIME - elapsed) * 1000000.0));
+            continue;
+        }
+        last_t = now;
+
         glfwPollEvents();
-        while (vlm_busy) usleep(10000);
-        //if (!dragging) cam_az -= 0.05f;
-        //cam_el = -1.5f + (float)(fmodf((double)glfwGetTime() * 0.3, 1.0)) * 3.0f;
+        /* === Advance frame === */
+        int frame = frame_counter % 144;
+        frame_counter++;
 
-        /* R-key: reload chord */
-//        if (0 && dragging == 98) {
-//            dragging = 0;
-//            FILE *pf = fopen("plate_data.bin", "rb");
-//            if (pf) {
-//                fseek(pf, 0, SEEK_END); long sz = ftell(pf); fseek(pf, 0, SEEK_SET);
-//                if (sz <= PLATE_FLOATS * 4) {
-//                    void *m2;
-//                    vkc(vkMapMemory(dev, stage_mem, 0, sz, 0, &m2));
-//                    fread(m2, 1, sz, pf);
-//                    vkUnmapMemory(dev, stage_mem);
-//                    fseek(pf, 0, SEEK_SET);
-//                    vkc(vkMapMemory(dev_ovl, stage_mem_ovl, 0, sz, 0, &m2));
-//                    fread(m2, 1, sz, pf);
-//                    vkUnmapMemory(dev_ovl, stage_mem_ovl);
-//                    fclose(pf);
-//
-//                    vkc(vkWaitForFences(dev, 1, &fence, VK_TRUE, UINT64_MAX));
-//                    vkc(vkResetFences(dev, 1, &fence));
-//                    vkc(vkResetCommandPool(dev, cp, 0));
-//                    vkc(vkBeginCommandBuffer(cmd, &cbbi));
-//                    vkCmdCopyBuffer(cmd, stage_buf, play_buf, 1, &(VkBufferCopy){.srcOffset=0,.dstOffset=0,.size=sz});
-//                    vkc(vkEndCommandBuffer(cmd));
-//                    vkc(vkQueueSubmit(q, 1, &(VkSubmitInfo){.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cmd}, NULL));
-//                    vkc(vkQueueWaitIdle(q));
-//
-//                    vkc(vkWaitForFences(dev_ovl, 1, &fence_ovl, VK_TRUE, UINT64_MAX));
-//                    vkc(vkResetFences(dev_ovl, 1, &fence_ovl));
-////                   vkc(vkResetCommandPool(dev_ovl, cp_ovl, 0));
-////                   vkc(vkBeginCommandBuffer(cmd_ovl, &cbbi_ovl));
-////                   vkCmdCopyBuffer(cmd_ovl, stage_buf_ovl, play_buf_ovl, 1, &(VkBufferCopy){.srcOffset=0,.dstOffset=0,.size=sz});
-////                   vkc(vkEndCommandBuffer(cmd_ovl));
-////                   vkc(vkQueueSubmit(q_ovl, 1, &(VkSubmitInfo){.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cmd_ovl}, NULL));
-////                   vkc(vkQueueWaitIdle(q_ovl));
-//                    printf("chord reloaded (%ld bytes)\n", sz);
-//                } else {
-//                    fprintf(stderr, "chord file too large: %ld\n", sz);
-//                    fclose(pf);
-//                }
-//            } else {
-//                fprintf(stderr, "R: no chord file\n");
-//            }
-//        }
-
-
-        float norm = fmodf(cam_az / (2.0f * PI) + 1.0f, 1.0f);
-        if (norm < 0) norm += 1.0f;
-        int frame = (int)(norm * 144.0f) % 144;
-
-        if (dragging == 99) {
-            dragging = 0;
-            if (!term_spawned) {
-                pid_t pid = fork();
-                if (pid == 0) {
-                    execlp("kitty", "kitty",
-                        "--title", "figure8-term",
-                        "--override", "initial_window_width=160",
-                        "--override", "initial_window_height=25",
-                        "-e", "tail", "-f", "/tmp/figure8_term.log",
-                        (char*)NULL);
-                }
-                term_spawned = 1;
-            }
-            p_busy = 1;
-            uint32_t left_4b = 0, right_4b = 0;
+        /* === 4-byte read (locked to frame) === */
+        uint32_t left_4b = 0, right_4b = 0;
+        {
             FILE *lf = fopen("cycle.txt", "rb");
             if (lf) { fread(&left_4b, 4, 1, lf); fclose(lf); }
             FILE *rf = fopen("right_cycle.txt", "rb");
             if (rf) { fread(&right_4b, 4, 1, rf); fclose(rf); }
-            int f_start = (frame - 37 + 144) % 144;
-            left_4b_global = left_4b;
-            right_4b_global = right_4b;
-            vlm_trigger = 1;
-            printf("frames %d..%d, model thinking...\n", f_start, (f_start+37)%144);
-            fflush(stdout);
-
-            /* Spawn xterm at bottom if not already running */
-            if (!term_spawned) {
-                pid_t pid = fork();
-                if (pid == 0) {
-                    execlp("xterm", "xterm",
-                        "-geometry", "1920x50+0+1080",
-                        "-bg", "black", "-fg", "green",
-                        "-e", "tail", "-f", "/tmp/figure8_term.log",
-                        (char*)NULL);
-                    _exit(1);
-                }
-                term_spawned = 1;
-            }
         }
+        left_4b_global = left_4b;
+        right_4b_global = right_4b;
+
+        /* === Cursor: 4-byte → 2 coords (the twist) ===
+         * SMT pair (6,18) produces uint16_0 and uint16_1.
+         * Lane 6 reads 1→36, lane 18 reads 36→1.
+         * The "twist" = the two lanes are in opposite direction,
+         * so one axis is inverted relative to the other.
+         *
+         * Try TWIST=0,1,2,3 until the drift looks right:
+         */
+         // ← change this: 0, 1, 2, or 3
+
+        float b0 = ((float)(left_4b & 0xFFFF) - 32768.0f) / 32768.0f;
+        float b1 = ((float)((left_4b >> 16) & 0xFFFF) - 32768.0f) / 32768.0f;
+        float b2 = ((float)(right_4b & 0xFFFF) - 32768.0f) / 32768.0f;
+        float b3 = ((float)((right_4b >> 16) & 0xFFFF) - 32768.0f) / 32768.0f;
+
+        float cur_x, cur_y;
+        switch (TWIST) {
+            case 0: cur_x = b0; cur_y = b1; break;           // no twist
+            case 1: cur_x = b1; cur_y = -b0; break;          // swap + negate y (rotation 90°)
+            case 2: cur_x = -b0; cur_y = b1; break;          // negate x only
+            case 3: cur_x = -b1; cur_y = -b0; break;         // swap + negate both (rotation 270°)
+        }
+
+        /* Right side adds a secondary drift (smaller weight) */
+        float cur_x_r = (TWIST == 0) ? b2 : (TWIST == 1) ? b3 : (TWIST == 2) ? -b2 : -b3;
+        float cur_y_r = (TWIST == 0) ? b3 : (TWIST == 1) ? -b2 : (TWIST == 2) ? b3 : -b2;
+
+        /* 4-byte drives camera. Mouse adds on top. */
+        float cam_az_final = cur_x * 2.0f + cur_x_r * 0.5f + cam_az;
+        float cam_el_final = cur_y * 1.0f + cur_y_r * 0.25f + cam_el;
+
+        /* === Fill curve (144-frame breath) === */
         int shape_frame = (frame + 73) % 144;
         float fill;
         if (shape_frame <= 72) {
@@ -671,15 +776,19 @@ int main(int argc, char **argv) {
         float t = (float)shape_frame / 144.0f * PI;
         float analytic = 1.0f - 2.0f * fabsf(sinf(t) * sinf(t * 0.5f) * sinf(t * 0.5f));
 
-        // 4-byte cursor: center = 0x8000, range = ±1.0
-        float lx = ((float)(left_4b_global & 0xFFFF) - 32768.0f) / 32768.0f;
-        float ly = ((float)((left_4b_global >> 16) & 0xFFFF) - 32768.0f) / 32768.0f;
-        float rx = ((float)(right_4b_global & 0xFFFF) - 32768.0f) / 32768.0f;
-        float ry = ((float)((right_4b_global >> 16) & 0xFFFF) - 32768.0f) / 32768.0f;
+        /* === P-key: trigger VLM (non-blocking) === */
+        if (dragging == 99) {
+            dragging = 0;
+            if (!p_busy) {
+                p_busy = 1;
+                vlm_trigger = 1;
+                int f_start = (frame - 37 + 144) % 144;
+                printf("frames %d..%d, model thinking...\n", f_start, (f_start+37)%144);
+                fflush(stdout);
+            }
+        }
 
-        float cam_az_final = cam_az + lx * 0.5f + rx * 0.25f;
-        float cam_el_final = cam_el + ly * 0.3f + ry * 0.15f;
-
+        /* === Dispatch (7600) === */
         float pd_drv[8] = { fill, (float)shape_frame, 0.04f, 0.0f, analytic, cam_az_final, cam_el_final, 0.0f };
 
         vkc(vkResetCommandPool(dev, cp, 0));
@@ -693,16 +802,7 @@ int main(int argc, char **argv) {
         vkc(vkWaitForFences(dev, 1, &fence, VK_TRUE, UINT64_MAX));
         vkc(vkResetFences(dev, 1, &fence));
 
-//       vkc(vkResetCommandPool(dev_ovl, cp_ovl, 0));
-//       vkc(vkBeginCommandBuffer(cmd_ovl, &cbbi_ovl));
-//       vkCmdBindPipeline(cmd_ovl, VK_PIPELINE_BIND_POINT_COMPUTE, cpipe_ovl);
-//       vkCmdBindDescriptorSets(cmd_ovl, VK_PIPELINE_BIND_POINT_COMPUTE, cpl_ovl, 0, 1, &cds_ovl, 0, NULL);
-//       vkCmdPushConstants(cmd_ovl, cpl_ovl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 32, pd_drv);
-//       vkCmdDispatch(cmd_ovl, W, H, 1);
-//       vkc(vkEndCommandBuffer(cmd_ovl));
-//       vkc(vkQueueSubmit(q_ovl, 1, &(VkSubmitInfo){.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cmd_ovl}, fence_ovl));
-//       vkc(vkQueueWaitIdle(q_ovl));
-
+        /* === Ring write === */
         VkDeviceSize ring_off = (VkDeviceSize)(ring_idx % RING_VRAM) * FRAME_SIZE;
         vkc(vkResetCommandPool(dev, cp, 0));
         vkc(vkBeginCommandBuffer(cmd, &cbbi));
@@ -711,7 +811,8 @@ int main(int argc, char **argv) {
         vkc(vkQueueSubmit(q, 1, &(VkSubmitInfo){.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cmd}, NULL));
         vkc(vkQueueWaitIdle(q));
         ring_idx = (ring_idx + 1) % RING_TOTAL;
-        // Readback: out_buf → rb_buf (host-visible) → cpu_ring (240x135 luminance)
+
+        /* === Readback → cpu_ring (240×135 luminance) === */
         {
             vkc(vkResetCommandPool(dev, cp, 0));
             vkc(vkBeginCommandBuffer(cmd, &cbbi));
@@ -732,9 +833,49 @@ int main(int argc, char **argv) {
                     dst[dy * MIRROR_W + dx] = (uint8_t)((px[0] + px[1] + px[2]) / 3);
                 }
             }
+                        /* Render log text into bottom 60 rows */
+            {
+                char tbuf[512] = {0};
+                FILE *lf = fopen("/tmp/figure8_term.log", "rb");
+                if (lf) {
+                    fseek(lf, 0, SEEK_END);
+                    long sz = ftell(lf);
+                    long start = sz - 512;
+                    if (start < 0) start = 0;
+                    fseek(lf, start, SEEK_SET);
+                    int n = (int)fread(tbuf, 1, sz - start, lf);
+                    fclose(lf);
+                    /* Strip newlines: pack into a single line buffer */
+                    char line[512] = {0};
+                    int li = 0;
+                    /* Take last 7 lines, 73 chars each */
+                    int line_start = n;
+                    int nl_count = 0;
+                    for (int ci = n - 1; ci >= 0 && nl_count < 7; ci--) {
+                        if (tbuf[ci] == '\n') { line_start = ci; nl_count++; }
+                    }
+                    for (int ci = line_start; ci < n && li < 511; ci++) {
+                        if (tbuf[ci] != '\n' && tbuf[ci] != '\r') line[li++] = tbuf[ci];
+                    }
+                    render_log_text(src, W, H, line, li);
+                }
+            }
             vkUnmapMemory(dev, rb_mem);
+                        /* copy text rows back to out_buf */
+            {
+                VkDeviceSize off = (VkDeviceSize)(H - 60) * W * 4;
+                VkDeviceSize sz  = (VkDeviceSize)60 * W * 4;
+                vkc(vkResetCommandPool(dev, cp, 0));
+                vkc(vkBeginCommandBuffer(cmd, &cbbi));
+                vkCmdCopyBuffer(cmd, rb_buf, out_buf, 1,
+                    &(VkBufferCopy){.srcOffset=off, .dstOffset=off, .size=sz});
+                vkc(vkEndCommandBuffer(cmd));
+                vkc(vkQueueSubmit(q, 1, &(VkSubmitInfo){.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cmd}, NULL));
+                vkc(vkQueueWaitIdle(q));
+            }
         }
 
+        /* === Present === */
         uint32_t imgIdx;
         VkResult ar = pfnAcquireNextImage(dev, swap, 1000000, VK_NULL_HANDLE, VK_NULL_HANDLE, &imgIdx);
         if (ar != VK_SUCCESS) { usleep(16000); continue; }
@@ -751,13 +892,9 @@ int main(int argc, char **argv) {
         vkc(vkQueueSubmit(q, 1, &(VkSubmitInfo){.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cmd}, fence));
         vkc(vkWaitForFences(dev, 1, &fence, VK_TRUE, UINT64_MAX));
         vkc(vkResetFences(dev, 1, &fence));
-
-        uint32_t idx = imgIdx;
-        VkPresentInfoKHR pi = { .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .swapchainCount = 1, .pSwapchains = &swap, .pImageIndices = &idx };
+        VkPresentInfoKHR pi = { .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .swapchainCount = 1, .pSwapchains = &swap, .pImageIndices = &imgIdx };
         vkc(pfnQueuePresent(q, &pi));
-
     }
-
     vkc(vkDeviceWaitIdle(dev));
     vkc(vkDeviceWaitIdle(dev_ovl));
     vkDestroyPipeline(dev, cpipe, NULL);
@@ -802,4 +939,7 @@ int main(int argc, char **argv) {
     glfwTerminate();
     free(spv); free(qfps); free(pds); free(scImgs);
     return 0;
-}
+    }
+            // Clear term_win to black (just present a black frame for now)
+
+
