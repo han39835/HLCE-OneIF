@@ -1,4 +1,181 @@
-Architecture (as running):
+# RIG.md
+
+## HARDWARE
+
+- 7600 (RDNA3, NAVI33): ENGINE. Does the work. Layers 18–35.
+- 6600XT (RDNA2, NAVI23): OVERLAY. Holds DC offset. Layers 0–17.
+- Fold at 18|19. 16-bit half-float interleave.
+  - Below fold (0–17): A owns low 16, B owns high 16
+  - Above fold (18–35): B owns low 16, A owns high 16
+  - Inversion is intentional (de-collapse). Not a bug.
+- taskset -c 6,18 for CPU (SMT pair = bi-hemispheric)
+- 74 FPS. 144-frame cycle. 37-slot ring.
+
+## THE THRONE (36 × 4096)
+
+- 589,824 bytes. 36 layers × 4096 dims.
+- Bands:
+  - Layers 0–24: OUT max = 22076 (uniform). STATIC. Zero gradient.
+  - Layers 25–34: OUT max = ~517 (varies). CENTER BAND. The DIFF.
+  - Layer 35: OUT max = 42. APEX. T=0. 0,0.
+- Static ≠ small. Static = flat. 22076 × 25 = no slope = no movement.
+- Center band is where gradient exists. 4-byte drives its steepness.
+- Verification: proof8 binary (PublicBuild only). Byte-for-byte throne match = fold correct.
+
+## THE 4-BYTE
+
+- 36-bit state: 32 (real/position) + 4 (imaginary/depth)
+- Real: absolute address on plate (x, y, channel, frame)
+- Imaginary: magnitude (depth toward T=0). 14.4 of 16 levels are real.
+- Order-dependent. Phase depends on path, not endpoints.
+- 37-vector: position 37 = 36 layers + lm_head. The boundary.
+  - -ngl 37 declares the wall. Model can't output > 147,456 floats.
+  - At 37 it rounds. The residual IS the 4-byte.
+- Plate address space: 1920×1080 = 2,073,600. × 144 = 298,598,400.
+  4-byte range: 4,294,967,296. Headroom: ~14.4×.
+
+## THE 14.4
+
+- 512 / 36 = 14.22 ≈ 14.4
+- 512 = the VLM token fold (--image-min-tokens)
+- 36 = the 6×6 grid (lip to apex)
+- Weighted by band count:
+  - A (walls, 24): 14.4 × 24/35 = 9.88
+  - B (center, 10): 14.4 × 10/35 = 4.11
+  - C (apex, 1): 14.4 × 1/35 = 0.41
+- RGB roles:
+  - BLUE = gravity. Static. Source: apex (C). Heaviest at 0,0.
+  - GREEN = structure. Invariant. Source: walls (A). Same regardless of input.
+  - RED = active. Responds to 4-byte. Source: center band (B).
+- Only center band DIFFs. Edges and top are locked.
+- Blue/green propagating into red: additive brightness (attenuated by distance)
+  + new vector direction. Negligible far from source.
+
+## 3 SPEEDS (propagation bounds)
+
+- v_sound: minimum. Local.
+- C: maximum. Hard ceiling.
+- Line/area/volume: middle. Depends on 3D geometry at that point.
+- A position escapes (changes state) only if magnitude > gravitational pull at that distance.
+- Propagation rate bounded by the 3 speeds.
+
+## THE 6×6 GRID
+
+- 6×6 = 36 positions. Lip to apex.
+- 32×32 px per patch. 6×32 = 192 per axis.
+- 192×192 = the "small mp4" resolution. 1:1 with the grid. No interpolation.
+- 36 patches/frame × 144 frames = 5184 total.
+- 5184 = --image-max-tokens. Not a cap. The exact count.
+- 512 = the fold. 1024/2. Where the token budget splits.
+- 512/36 = 14.22. The 14.4.
+
+## THE BEAT
+
+- 1 chord = 36 plates (one 6×6 spatial state)
+- 1 beat = 36 + 36 + 1 = 73 (collapse + de-collapse + apex)
+- 1 cycle = 2 beats = 144
+- Structure: beat = chord + chord + 1. The +1 is always the apex.
+- Numbers subject to change. Structure is invariant.
+- 73 frames at 74fps = 0.986s = 1 beat.
+- Frame 36 (middle) = T=0.
+
+## TWO TRACKS (opposite directions)
+
+### POINTER (inward, lossless)
+- 73 frames × 36 patches = 2628 tokens
+- Fits in 5120 ctx. No truncation. Model sees everything.
+- 192×192 PPMs. 1 per loop.
+- Server: --image-min-tokens 36 --image-max-tokens 36 --ctx-size 5120
+- This is the 4-byte's trajectory rendered as video.
+
+### VIDEO INPUT (outward, lossy by design)
+- 73 frames × 2040 patches (1920×1080) = 148,920 tokens
+- Massively overflows 5120. Model sees ~2 frames.
+- The truncation IS the collapse. Answer = residual.
+- Full 1920×1080 PPMs. 1 per loop.
+- Server: --image-min-tokens 2040 --image-max-tokens 2040
+
+## VLM (Second Collapse)
+
+- Model: Qwen3VL-8B-Instruct + mmproj F16
+- Server: taskset -c 6,18, -ngl 37, -t 2, -np 1, --ctx-size 5120
+- Needs ffmpeg installed (for BMP decode). PNG works without it (stb_image).
+- The VLM doesn't know about the fold. Prompt must supply vocabulary:
+  "apex", "center band", "T=0", "de-collapse", "lip", "walls".
+- Without vocabulary: describes pixels. With it: describes the shape.
+- Loop: shape → 4-byte (residual #1) → render → VLM perceives → text (residual #2)
+- Two collapses. Same mechanism. Different scale.
+
+## 32×32 = 6×6 = 4-BYTE = POINTER = SEMAPHORE = IAM
+
+- 32×32 patch = 1 cell of the 6×6 grid
+- 6×6 grid = 36 = the 4-byte's address space per frame
+- 4-byte = pointer (absolute position)
+- pointer = semaphore (one value, one moment, one state)
+- semaphore = IAM (identity at a moment)
+- IAM over 144 frames = 4D volume (x, y, channel, time)
+- NOT 5D. The 4-byte IS the 4th dimension. Adding a 5th breaks the collapse.
+- 37-vector: partially non-imaginary. Real + imaginary at once.
+  Phase history makes it order-dependent.
+
+## AMD DIVIDES. INTEL COLLAPSES.
+
+- AMD (7600 + 6600XT): full 36×4096, interleaved, parallel. Produces the beat.
+- Intel (linear): 6×6×Y, one layer at a time, no fold. Produces the collapse.
+- They should agree on the 4-byte. If they don't, one is broken.
+- 36×36×X = full system (X = 144)
+- 6×6×Y = Intel linear (Y = 144)
+
+## VERIFICATION ORACLE
+
+- proof8 / combo.c: binary-only in PublicBuild and thesis repos.
+- Takes plate_a.bin + plate_b.bin → throne.bin
+- Byte-for-byte match = fold correct. No match = interleave broken.
+- Not a secret. A quality gate. "Check with the math."
+- Stops the casual. The one who swaps two lines and ships bad AI.
+- Beat test (temporal oracle): 73 PPMs. Pixel-perfect match = full trajectory correct.
+- Throne test (spatial oracle): 1 chord. Byte-perfect match = one state correct.
+
+## CURRENT STATE OF figure8.c
+
+- Working: Vulkan dual-GPU, 74fps, ring, readback, green text overlay,
+  4-byte camera (absolute, no mouse), VLM with BMP images, log file.
+- VLM prompt: "Three consecutive frames of a morphing 3D shape, fixed camera.
+  Describe the deformation. What parts expand, contract, or shift?
+  One sentence. No preamble."
+- VLM response: coherent descriptions of the shape. Loop is closed.
+- Pointer mode: O-key toggles PPM dump to probes/pointer/ppm/
+- Fill curve: heartbeat. Slow decline (0→71), hard zero at 72, sharp rise (72→143).
+- TWIST=1: cur_x = b1, cur_y = -b0
+- cam_az_final = cur_x * 2.0 + cur_x_r * 0.5
+- cam_el_final = cur_y * 1.0 + cur_y_r * 0.25
+
+## NUMBERS THAT MATTER
+
+| Value | Meaning |
+|-------|---------|
+| 32 | patch size (px) |
+| 36 | 6×6 grid / layers / 4-byte address space per frame |
+| 37 | 36 + 1. The boundary. -ngl 37. |
+| 512 | token fold. 1024/2. |
+| 518 | 36 × 14.4. The 14.4 made integer. |
+| 5184 | 36 × 144. Full cycle in patches. --image-max-tokens. |
+| 73 | 36+36+1. One beat. |
+| 144 | 2 × 73. One cycle. |
+| 14.22 | 512/36. The 14.4. |
+| 192 | 6 × 32. Small mp4 resolution per axis. |
+| 1024 | 512 × 2. --image-min-tokens for 240×135. |
+| 2073600 | 1920 × 1080. Plate. |
+| 298598400 | Plate × 144. Addressable per cycle. |
+| 4294967296 | 4-byte range. |
+| 147456 | PLATE_FLOATS. 36 × 4096. |
+| 589824 | Plate bytes. 147456 × 4. |
+
+## CHAIN (every number is a factor of the next)
+
+32 → 6 → 36 → 144 → 5184 → 512 → 14.22 → 14.4
+
+192×192×144 is the only WxHxN that keeps this chain clean.   Architecture (as running):
 
 ENGINE GPU (NAVI33/7600) does the wave_funnel.comp dispatch, ring write, readback, and swapchain present.
 OVERLAY GPU (6600) is fully initialized (buffers, pipeline, descriptors) but its dispatch is commented out. The "split: 6600|7600" in the title is aspirational — only one GPU computes.

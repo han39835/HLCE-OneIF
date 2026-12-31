@@ -18,7 +18,7 @@ static volatile int vlm_trigger = 0;
 static volatile int vlm_busy = 0;
 static _Atomic uint32_t vlm_hash = 0;
 static pthread_t vlm_t;
-
+static volatile int pointer_mode = 0;
 
 #define TWIST 1
 #define W 1920
@@ -29,15 +29,17 @@ static pthread_t vlm_t;
 #define OUT_W (W / 2)
 #define OUT_H (H / 2)
 #define RING_TOTAL 144
-#define RING_VRAM  37
+#define RING_VRAM  74
 #define FRAME_SIZE ((VkDeviceSize)W * H * 4)
 #define HALF_SIZE  ((VkDeviceSize)W2 * H * 4)
 
 #define MIRROR_W 240
 #define MIRROR_H 135
 #define MIRROR_FRAME (MIRROR_W * MIRROR_H)
-#define MIRROR_SLOTS 37
+#define MIRROR_SLOTS 74
 static uint8_t cpu_ring[MIRROR_SLOTS][MIRROR_FRAME];
+#define RGB_FRAME (MIRROR_W * MIRROR_H * 3)
+static uint8_t cpu_rgb_ring[MIRROR_SLOTS][RGB_FRAME];
 
 VkBuffer ring_vram; VkDeviceMemory ring_vram_mem;
 int ring_idx = 0;
@@ -53,30 +55,61 @@ static float cam_az = 2.34f, cam_el = -1.11f;
 static double last_mx, last_my;
 static int dragging = 0;
 static volatile int p_busy = 0;
+static char edit_buf[4096] = {0};
+static int edit_len = 0;
+static volatile int edit_mode = 0;
+static volatile int vlm_f0 = 72, vlm_f1 = 36, vlm_f2 = 1;
+static char vlm_prompt[1024] = "Frame 2 vs frame 1: is the central region brighter, darker, or unchanged? One word.";
 
 static void cb_cursor(GLFWwindow *w, double x, double y) {
-    (void)w;
-    if (dragging == 1) {
-        cam_az -= (float)(x - last_mx) * 0.005f;
-        cam_el += (float)(y - last_my) * 0.005f;
-        if (cam_el > 50.0f) cam_el = 50.0f;
-        if (cam_el < -50.0f) cam_el = -50.0f;
-    }
+    (void)w; (void)x; (void)y;
     last_mx = x; last_my = y;
 }
 static void cb_mouse(GLFWwindow *w, int b, int a, int m) {
-    (void)w; (void)b; (void)m;
-    if (a == GLFW_PRESS) dragging = 1;
-    else if (a == GLFW_RELEASE) dragging = 0;
+    (void)w; (void)b; (void)m; (void)a;
 }
 static void cb_key(GLFWwindow *w, int key, int sc, int action, int mods) {
-    (void)w; (void)sc; (void)mods;
-    if (action == GLFW_PRESS && key == GLFW_KEY_ESCAPE)
-        glfwSetWindowShouldClose(w, 1);
-    if (action == GLFW_PRESS && key == GLFW_KEY_P && !p_busy)
+    (void)w; (void)mods;
+    if (action != GLFW_PRESS) return;
+
+    if (key == GLFW_KEY_ESCAPE) {
+        if (edit_mode) { edit_mode = 0; edit_buf[edit_len] = 0; }
+        else glfwSetWindowShouldClose(w, 1);
+        return;
+    }
+
+    if (edit_mode) {
+        if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) {
+            edit_mode = 0;
+            edit_buf[edit_len] = 0;
+            /* Parse: "F:<f0> <f1> <f2>" sets frames, else sets prompt */
+            if (edit_buf[0] == 'F' && edit_buf[1] == ':') {
+                sscanf(edit_buf + 2, "%d %d %d", &vlm_f0, &vlm_f1, &vlm_f2);
+            } else {
+                strncpy(vlm_prompt, edit_buf, sizeof(vlm_prompt) - 1);
+            }
+            printf("[edit] applied: %s\n", edit_buf);
+            fflush(stdout);
+            edit_len = 0;
+        } else if (key == GLFW_KEY_BACKSPACE) {
+            if (edit_len > 0) edit_buf[--edit_len] = 0;
+        } else if (key >= 32 && key < 127 && edit_len < 4095) {
+            edit_buf[edit_len++] = (char)key;
+        }
+        return;
+    }
+
+    if (key == GLFW_KEY_P && !p_busy) {
         dragging = 99;
-    if (action == GLFW_PRESS && key == GLFW_KEY_R)
-        dragging = 98;
+    }
+    if (key == GLFW_KEY_R) dragging = 98;
+    if (key == GLFW_KEY_E) {
+        edit_mode = 1;
+        edit_len = 0;
+        memset(edit_buf, 0, sizeof(edit_buf));
+        printf("[edit] type new prompt or F:<f0> <f1> <f2>. Enter=apply, Esc=cancel.\n");
+        fflush(stdout);
+    }
 }
 
 static uint32_t *load_spv(const char *path, size_t *out_size) {
@@ -87,7 +120,8 @@ static uint32_t *load_spv(const char *path, size_t *out_size) {
     if (fread(data, 1, *out_size, f) != *out_size) { fclose(f); exit(1); }
     fclose(f); return data;
 }
-/* 5x7 bitmap font: 95 chars (ASCII 32-126), 7 rows each, bit 4 = leftmost pixel */
+
+/* 5x7 bitmap font: 95 chars (ASCII 32-126), bit 4 = leftmost pixel */
 static const uint8_t FONT5x7[95][7] = {
     { 0, 0, 0, 0, 0, 0, 0}, /* 32 ' ' */
     { 4, 4, 4, 4, 4, 0, 4}, /* 33 '!' */
@@ -186,35 +220,77 @@ static const uint8_t FONT5x7[95][7] = {
     { 0, 8,21, 2, 0, 0, 0}  /* 126 '~' */
 };
 
-/* Render text into bottom 60 rows of a W×H RGBA buffer. Green on black. */
-        static void render_log_text(uint8_t *buf, int iw, int ih, const char *text, int len) {
-            int term_top = ih - 60;
-            int char_w = 6, char_h = 8;
-            int cols = iw / char_w;
-            int rows = 60 / char_h;
-            for (int y = term_top; y < ih; y++)
-                for (int x = 0; x < iw; x++) {
-                    uint8_t *px = buf + (y * iw + x) * 4;
-                    px[0] = 0; px[1] = 0; px[2] = 0; px[3] = 255;
-                }
-            int text_rows = (len + cols - 1) / cols;
-            int row_off = rows - text_rows;
-            for (int i = 0; i < len && i < rows * cols; i++) {
-                char c = text[i];
-                if (c < 32 || c > 126) c = ' ';
-                int row = row_off + (i / cols);
-                int col = i % cols;
-                int ox = col * char_w;
-                int oy = term_top + row * char_h;
-                const uint8_t *g = FONT5x7[c - 32];
-                for (int gy = 0; gy < 7; gy++)
-                    for (int gx = 0; gx < 5; gx++)
-                        if (g[gy] & (1 << (4 - gx))) {
-                            uint8_t *px = buf + ((oy + gy) * iw + (ox + gx)) * 4;
-                            px[0] = 0; px[1] = 255; px[2] = 0; px[3] = 255;
-                        }
-            }
+static void render_log_text(uint8_t *buf, int iw, int ih, const char *text, int len) {
+    int term_top = ih - 60;
+    int char_w = 6, char_h = 8;
+    int cols = iw / char_w;
+    int rows = 60 / char_h;
+    for (int y = term_top; y < ih; y++)
+        for (int x = 0; x < iw; x++) {
+            uint8_t *px = buf + (y * iw + x) * 4;
+            px[0] = 0; px[1] = 0; px[2] = 0; px[3] = 255;
         }
+    int text_rows = (len + cols - 1) / cols;
+    int row_off = rows - text_rows;
+    for (int i = 0; i < len && i < rows * cols; i++) {
+        char c = text[i];
+        if (c < 32 || c > 126) c = ' ';
+        int row = row_off + (i / cols);
+        int col = i % cols;
+        int ox = col * char_w;
+        int oy = term_top + row * char_h;
+        const uint8_t *g = FONT5x7[c - 32];
+        for (int gy = 0; gy < 7; gy++)
+            for (int gx = 0; gx < 5; gx++)
+                if (g[gy] & (1 << (4 - gx))) {
+                    uint8_t *px = buf + ((oy + gy) * iw + (ox + gx)) * 4;
+                    px[0] = 0; px[1] = 255; px[2] = 0; px[3] = 255;
+                }
+    }
+}
+
+/* Encode 24-bit BGR image as base64 BMP */
+static int bmp24_b64(const uint8_t *bgr, int w, int h, char *out) {
+    int row_size = (w * 3 + 3) & ~3;
+    int img_size = row_size * h;
+    uint32_t fsize = 54 + img_size, offset = 54;
+    uint8_t hdr[54]; memset(hdr, 0, 54);
+    hdr[0]='B'; hdr[1]='M';
+    memcpy(hdr+2, &fsize, 4);
+    memcpy(hdr+10, &offset, 4);
+    hdr[14]=40;
+    hdr[26] = 1;
+    int32_t iw=w, ih=h;
+    memcpy(hdr+18, &iw, 4);
+    memcpy(hdr+22, &ih, 4);
+    uint16_t bpp=24; memcpy(hdr+28, &bpp, 2);
+    uint32_t isz=img_size; memcpy(hdr+34, &isz, 4);
+
+    const char *t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    int pos = 0;
+    #define B64B(ptr, len) do { \
+        for (int _i = 0; _i < (int)(len); _i += 3) { \
+            uint32_t v = ((uint8_t*)(ptr))[_i] << 16; \
+            if (_i+1 < (int)(len)) v |= ((uint8_t*)(ptr))[_i+1] << 8; \
+            if (_i+2 < (int)(len)) v |= ((uint8_t*)(ptr))[_i+2]; \
+            out[pos++] = t[(v>>18)&63]; out[pos++] = t[(v>>12)&63]; \
+            out[pos++] = (_i+1<(int)(len)) ? t[(v>>6)&63] : '='; \
+            out[pos++] = (_i+2<(int)(len)) ? t[v&63] : '='; \
+        } \
+    } while(0)
+
+    B64B(hdr, 54);
+    uint8_t rowbuf[768];
+    int pad = row_size - w * 3;
+    for (int y = h - 1; y >= 0; y--) {
+        memcpy(rowbuf, bgr + (size_t)y * w * 3, w * 3);
+        memset(rowbuf + w * 3, 0, pad);
+        B64B(rowbuf, row_size);
+    }
+    out[pos] = 0;
+    return pos;
+}
+
 static void *vlm_thread(void *arg) {
     (void)arg;
     while (1) {
@@ -223,36 +299,32 @@ static void *vlm_thread(void *arg) {
         if (vlm_busy) continue;
         vlm_busy = 1;
 
-        char prompt[4096];
-        int off = 0;
-        off += snprintf(prompt + off, sizeof(prompt) - off,
-            "left=0x%08x right=0x%08x. 3-frame window, 6x6 grid per frame (0-255 luminance):",
-            left_4b_global, right_4b_global);
-        for (int f = 0; f < 3; f++) {
-            int src = (ring_idx - 3 + f + 144) % 144;
-            uint8_t *frame = cpu_ring[src % MIRROR_SLOTS];
-            off += snprintf(prompt + off, sizeof(prompt) - off, " f%d:", f);
-            for (int gy = 0; gy < 6; gy++)
-                for (int gx = 0; gx < 6; gx++) {
-                    int sum = 0;
-                     for (int dy = 0; dy < 22; dy++)
-                        for (int dx = 0; dx < 40; dx++)
-                            sum += frame[(gy*22+dy) * MIRROR_W + gx*40+dx];
-                    off += snprintf(prompt + off, sizeof(prompt) - off, " %3d", sum / 880);
-                }
-        }
-        off += snprintf(prompt + off, sizeof(prompt) - off,
-            " Describe the pattern. What changes frame to frame?");
+        /* Encode 3 frames as BMP base64 */
+        char b64_0[200*1024], b64_1[200*1024], b64_2[200*1024];
+        int f0 = (ring_idx - vlm_f0 + 288) % 144;
+        int f1 = (ring_idx - vlm_f1 + 288) % 144;
+        int f2 = (ring_idx - vlm_f2 + 288) % 144;
+        bmp24_b64(cpu_rgb_ring[f0 % MIRROR_SLOTS], MIRROR_W, MIRROR_H, b64_0);
+        bmp24_b64(cpu_rgb_ring[f1 % MIRROR_SLOTS], MIRROR_W, MIRROR_H, b64_1);
+        bmp24_b64(cpu_rgb_ring[f2 % MIRROR_SLOTS], MIRROR_W, MIRROR_H, b64_2);
 
+        char body[600*1024];
+        int blen = snprintf(body, sizeof(body),
+            "{\"messages\":[{\"role\":\"user\",\"content\":["
+            "{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/bmp;base64,%s\"}},"
+            "{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/bmp;base64,%s\"}},"
+            "{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/bmp;base64,%s\"}},"
+            "{\"type\":\"text\",\"text\":\"%s\"}"
+            "]}],\"max_tokens\":512,\"temperature\":0.1}",
+            b64_0, b64_1, b64_2, vlm_prompt);
+
+        FILE *dbg = fopen("/tmp/vlm_body.json", "w");
+            if (dbg) { fwrite(body, 1, blen, dbg); fclose(dbg); }
         int fd = socket(AF_INET, SOCK_STREAM, 0);
-        struct timeval tv = { .tv_sec = 30, .tv_usec = 0 };
+        struct timeval tv = { .tv_sec = 60, .tv_usec = 0 };
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(8080), .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
         if (connect(fd, (struct sockaddr*)&a, sizeof(a)) == 0) {
-            char body[4096];
-            int blen = snprintf(body, sizeof(body),
-                "{\"messages\":[{\"role\":\"user\",\"content\":\"%s\"}],\"max_tokens\":128,\"temperature\":0}",
-                prompt);
             char hdr[256];
             int hlen = snprintf(hdr, sizeof(hdr),
                 "POST /v1/chat/completions HTTP/1.1\r\n"
@@ -262,9 +334,9 @@ static void *vlm_thread(void *arg) {
                 "Connection: close\r\n\r\n", blen);
             send(fd, hdr, hlen, 0);
             send(fd, body, blen, 0);
-            char resp[65536] = {0}; int total = 0;
-            while (total < 65535) {
-                int n = recv(fd, resp+total, 65535-total, 0);
+            char resp[131072] = {0}; int total = 0;
+            while (total < 131071) {
+                int n = recv(fd, resp+total, 131071-total, 0);
                 if (n <= 0) break;
                 total += n;
             }
@@ -277,6 +349,9 @@ static void *vlm_thread(void *arg) {
                 while (*e && *e != '"') { if (*e == '\\' && *(e+1) == '"') e++; e++; }
                 *e = 0;
                 printf("[vlm] %s\n", s);
+                fflush(stdout);
+                FILE *lf = fopen("/tmp/figure8_term.log", "a");
+                if (lf) { fprintf(lf, "[vlm] %s\n", s); fclose(lf); }
                 uint32_t h = 0; for (int i = 0; s[i]; i++) h = h*31 + (unsigned char)s[i];
                 vlm_hash = h;
             } else { printf("[vlm] no content\n"); }
@@ -303,9 +378,7 @@ int main(int argc, char **argv) {
     printf("dino - live compute viewer (split: 6600|7600)\n");
 
     if (!glfwInit()) { fprintf(stderr, "glfwInit failed\n"); return 1; }
-
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-
     GLFWwindow *win = glfwCreateWindow(W, H, "figure8", NULL, NULL);
     if (!win) { fprintf(stderr, "GLFW window failed\n"); return 1; }
 
@@ -405,13 +478,8 @@ int main(int argc, char **argv) {
     VkSurfaceCapabilitiesKHR caps;
     vkc(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(drv_pd, surf, &caps));
     uint32_t sc_w, sc_h;
-    if (caps.currentExtent.width != 0xFFFFFFFF) {
-        sc_w = caps.currentExtent.width;
-        sc_h = caps.currentExtent.height;
-    } else {
-        sc_w = sw;
-        sc_h = sh;
-    }
+    if (caps.currentExtent.width != 0xFFFFFFFF) { sc_w = caps.currentExtent.width; sc_h = caps.currentExtent.height; }
+    else { sc_w = sw; sc_h = sh; }
 
     VkSurfaceFormatKHR sf = { .format = VK_FORMAT_B8G8R8A8_UNORM, .colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR };
     VkSwapchainCreateInfoKHR scic = {
@@ -438,7 +506,6 @@ int main(int argc, char **argv) {
     pfnGetSwapchainImages(dev, swap, &scN, scImgs);
     printf("swapchain OK (%u images)\n", scN);
     VkImageView scViews[8];
-
     for (uint32_t i = 0; i < scN; i++) {
         VkImageViewCreateInfo ivc = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
             .image = scImgs[i], .viewType = VK_IMAGE_VIEW_TYPE_2D,
@@ -469,21 +536,21 @@ int main(int argc, char **argv) {
         vkGetBufferMemoryRequirements(dev, out_buf, &mr);
         VkMemoryAllocateInfo ma = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size };
         for (uint32_t i = 0; i < mp.memoryTypeCount; i++)
-            if ((mr.memoryTypeBits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & (VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT))) { ma.memoryTypeIndex = i; break; }
+            if ((mr.memoryTypeBits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) { ma.memoryTypeIndex = i; break; }
         vkc(vkAllocateMemory(dev, &ma, NULL, &out_mem));
         vkc(vkBindBufferMemory(dev, out_buf, out_mem, 0));
     }
     VkBuffer rb_buf; VkDeviceMemory rb_mem;
     {
-    VkBufferCreateInfo bc = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = FRAME_SIZE, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
-    vkc(vkCreateBuffer(dev, &bc, NULL, &rb_buf));
-    VkMemoryRequirements mr;
-    vkGetBufferMemoryRequirements(dev, rb_buf, &mr);
-    VkMemoryAllocateInfo ma = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size };
-    for (uint32_t i = 0; i < mp.memoryTypeCount; i++)
-        if ((mr.memoryTypeBits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))) { ma.memoryTypeIndex = i; break; }
-    vkc(vkAllocateMemory(dev, &ma, NULL, &rb_mem));
-    vkc(vkBindBufferMemory(dev, rb_buf, rb_mem, 0));
+        VkBufferCreateInfo bc = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = FRAME_SIZE, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
+        vkc(vkCreateBuffer(dev, &bc, NULL, &rb_buf));
+        VkMemoryRequirements mr;
+        vkGetBufferMemoryRequirements(dev, rb_buf, &mr);
+        VkMemoryAllocateInfo ma = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size };
+        for (uint32_t i = 0; i < mp.memoryTypeCount; i++)
+            if ((mr.memoryTypeBits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))) { ma.memoryTypeIndex = i; break; }
+        vkc(vkAllocateMemory(dev, &ma, NULL, &rb_mem));
+        vkc(vkBindBufferMemory(dev, rb_buf, rb_mem, 0));
     }
     VkBuffer stage_buf; VkDeviceMemory stage_mem;
     {
@@ -524,7 +591,6 @@ int main(int argc, char **argv) {
         vkc(vkAllocateMemory(dev_ovl, &ma, NULL, &play_mem_ovl));
         vkc(vkBindBufferMemory(dev_ovl, play_buf_ovl, play_mem_ovl, 0));
     }
-
     VkBuffer stage_buf_ovl; VkDeviceMemory stage_mem_ovl;
     {
         VkBufferCreateInfo bc = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = PLATE_FLOATS * 4, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
@@ -537,7 +603,6 @@ int main(int argc, char **argv) {
         vkc(vkAllocateMemory(dev_ovl, &ma, NULL, &stage_mem_ovl));
         vkc(vkBindBufferMemory(dev_ovl, stage_buf_ovl, stage_mem_ovl, 0));
     }
-
     VkBuffer out_buf_ovl; VkDeviceMemory out_mem_ovl;
     {
         VkBufferCreateInfo bc = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = FRAME_SIZE, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
@@ -562,7 +627,6 @@ int main(int argc, char **argv) {
         vkc(vkMapMemory(dev, stage_mem, 0, fsize, 0, &m));
         fread(m, 1, fsize, f);
         vkUnmapMemory(dev, stage_mem);
-
         fseek(f, 0, SEEK_SET);
         vkc(vkMapMemory(dev_ovl, stage_mem_ovl, 0, fsize, 0, &m));
         fread(m, 1, fsize, f);
@@ -666,10 +730,9 @@ int main(int argc, char **argv) {
     vkc(vkCreateComputePipelines(dev_ovl, VK_NULL_HANDLE, 1,
         &(VkComputePipelineCreateInfo){.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,.layout=cpl_ovl,.stage={.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=cmod_ovl,.pName="main"}},
         NULL, &cpipe_ovl));
+
     pthread_create(&vlm_t, NULL, vlm_thread, NULL);
     printf("pipelines OK (both)\n");
-
-
 
     VkCommandPool cp;
     vkc(vkCreateCommandPool(dev, &(VkCommandPoolCreateInfo){.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,.queueFamilyIndex=qf,.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT}, NULL, &cp));
@@ -681,28 +744,27 @@ int main(int argc, char **argv) {
     vkc(vkCreateCommandPool(dev_ovl, &(VkCommandPoolCreateInfo){.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,.queueFamilyIndex=qf_ovl,.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT}, NULL, &cp_ovl));
     VkCommandBuffer cmd_ovl;
     vkc(vkAllocateCommandBuffers(dev_ovl, &(VkCommandBufferAllocateInfo){.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,.commandPool=cp_ovl,.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY,.commandBufferCount=1}, &cmd_ovl));
-    VkCommandBufferBeginInfo cbbi_ovl = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
 
     VkFence fence;
     vkc(vkCreateFence(dev, &(VkFenceCreateInfo){.sType=VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,.flags=VK_FENCE_CREATE_SIGNALED_BIT}, NULL, &fence));
     VkFence fence_ovl;
     vkc(vkCreateFence(dev_ovl, &(VkFenceCreateInfo){.sType=VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,.flags=VK_FENCE_CREATE_SIGNALED_BIT}, NULL, &fence_ovl));
 
+    printf("RUNNING. P=ask  R=reload  ESC=quit\n");
 
-    printf("RUNNING. drag=orbit  P=ask  R=reload  ESC=quit\n");
-        /* === Redirect stdout to log file === */
+    /* Redirect stdout to log file (unbuffered) */
     {
         int log_fd = open("/tmp/figure8_term.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
         dup2(log_fd, 1);
         close(log_fd);
+        setbuf(stdout, NULL);
     }
-    setbuf(stdout, NULL);
-    const double FRAME_TIME = 1.0 / 74.0;
+
+    double FRAME_TIME = 1.0 / 74.0;
     double last_t = glfwGetTime();
     static int frame_counter = 0;
 
     while (!glfwWindowShouldClose(win)) {
-        /* === 74 FPS gate === */
         double now = glfwGetTime();
         double elapsed = now - last_t;
         if (elapsed < FRAME_TIME) {
@@ -712,11 +774,10 @@ int main(int argc, char **argv) {
         last_t = now;
 
         glfwPollEvents();
-        /* === Advance frame === */
         int frame = frame_counter % 144;
         frame_counter++;
 
-        /* === 4-byte read (locked to frame) === */
+        /* === 4-byte read === */
         uint32_t left_4b = 0, right_4b = 0;
         {
             FILE *lf = fopen("cycle.txt", "rb");
@@ -726,17 +787,12 @@ int main(int argc, char **argv) {
         }
         left_4b_global = left_4b;
         right_4b_global = right_4b;
+        {
+            float load = ((float)(left_4b & 0xFFFF)) / 65535.0f;
+            FRAME_TIME = 1.0 / (63.0 + (145.0 - 63.0) * load);
+            }
 
-        /* === Cursor: 4-byte → 2 coords (the twist) ===
-         * SMT pair (6,18) produces uint16_0 and uint16_1.
-         * Lane 6 reads 1→36, lane 18 reads 36→1.
-         * The "twist" = the two lanes are in opposite direction,
-         * so one axis is inverted relative to the other.
-         *
-         * Try TWIST=0,1,2,3 until the drift looks right:
-         */
-         // ← change this: 0, 1, 2, or 3
-
+        /* === 4-byte drives camera (absolute, no mouse offset) === */
         float b0 = ((float)(left_4b & 0xFFFF) - 32768.0f) / 32768.0f;
         float b1 = ((float)((left_4b >> 16) & 0xFFFF) - 32768.0f) / 32768.0f;
         float b2 = ((float)(right_4b & 0xFFFF) - 32768.0f) / 32768.0f;
@@ -744,21 +800,18 @@ int main(int argc, char **argv) {
 
         float cur_x, cur_y;
         switch (TWIST) {
-            case 0: cur_x = b0; cur_y = b1; break;           // no twist
-            case 1: cur_x = b1; cur_y = -b0; break;          // swap + negate y (rotation 90°)
-            case 2: cur_x = -b0; cur_y = b1; break;          // negate x only
-            case 3: cur_x = -b1; cur_y = -b0; break;         // swap + negate both (rotation 270°)
+            case 0: cur_x = b0; cur_y = b1; break;
+            case 1: cur_x = b1; cur_y = -b0; break;
+            case 2: cur_x = -b0; cur_y = b1; break;
+            case 3: cur_x = -b1; cur_y = -b0; break;
         }
-
-        /* Right side adds a secondary drift (smaller weight) */
         float cur_x_r = (TWIST == 0) ? b2 : (TWIST == 1) ? b3 : (TWIST == 2) ? -b2 : -b3;
         float cur_y_r = (TWIST == 0) ? b3 : (TWIST == 1) ? -b2 : (TWIST == 2) ? b3 : -b2;
 
-        /* 4-byte drives camera. Mouse adds on top. */
-        float cam_az_final = cur_x * 2.0f + cur_x_r * 0.5f + cam_az;
-        float cam_el_final = cur_y * 1.0f + cur_y_r * 0.25f + cam_el;
+        float cam_az_final = cur_x * 2.0f + cur_x_r * 0.5f;
+        float cam_el_final = cur_y * 1.0f + cur_y_r * 0.25f;
 
-        /* === Fill curve (144-frame breath) === */
+        /* === Fill curve === */
         int shape_frame = (frame + 73) % 144;
         float fill;
         if (shape_frame <= 72) {
@@ -776,7 +829,7 @@ int main(int argc, char **argv) {
         float t = (float)shape_frame / 144.0f * PI;
         float analytic = 1.0f - 2.0f * fabsf(sinf(t) * sinf(t * 0.5f) * sinf(t * 0.5f));
 
-        /* === P-key: trigger VLM (non-blocking) === */
+        /* === P-key === */
         if (dragging == 99) {
             dragging = 0;
             if (!p_busy) {
@@ -784,11 +837,10 @@ int main(int argc, char **argv) {
                 vlm_trigger = 1;
                 int f_start = (frame - 37 + 144) % 144;
                 printf("frames %d..%d, model thinking...\n", f_start, (f_start+37)%144);
-                fflush(stdout);
             }
         }
 
-        /* === Dispatch (7600) === */
+        /* === Dispatch === */
         float pd_drv[8] = { fill, (float)shape_frame, 0.04f, 0.0f, analytic, cam_az_final, cam_el_final, 0.0f };
 
         vkc(vkResetCommandPool(dev, cp, 0));
@@ -812,7 +864,7 @@ int main(int argc, char **argv) {
         vkc(vkQueueWaitIdle(q));
         ring_idx = (ring_idx + 1) % RING_TOTAL;
 
-        /* === Readback → cpu_ring (240×135 luminance) === */
+        /* === Readback === */
         {
             vkc(vkResetCommandPool(dev, cp, 0));
             vkc(vkBeginCommandBuffer(cmd, &cbbi));
@@ -824,16 +876,50 @@ int main(int argc, char **argv) {
 
             uint8_t *src;
             vkc(vkMapMemory(dev, rb_mem, 0, FRAME_SIZE, 0, (void**)&src));
-            uint8_t *dst = cpu_ring[ring_idx % MIRROR_SLOTS];
-            for (int dy = 0; dy < MIRROR_H; dy++) {
-                int sy = dy * (H / MIRROR_H);
-                for (int dx = 0; dx < MIRROR_W; dx++) {
-                    int sx = dx * (W / MIRROR_W);
-                    uint8_t *px = src + (sy * W + sx) * 4;
-                    dst[dy * MIRROR_W + dx] = (uint8_t)((px[0] + px[1] + px[2]) / 3);
+
+                    /* In the main loop, after readback, if pointer_mode is active: */
+            if (pointer_mode) {
+                char path[256];
+                snprintf(path, sizeof(path), "probes/pointer/ppm/frame_%03d.ppm", frame_counter % 73);
+                FILE *pf = fopen(path, "wb");
+                if (pf) {
+                    fprintf(pf, "P6\n192 192\n255\n");
+                    for (int y = 0; y < 192; y++)
+                        for (int x = 0; x < 192; x++) {
+                            uint8_t *px = src + ((y * 8) * W + x * 8) * 4;
+                            fputc(px[2], pf); fputc(px[1], pf); fputc(px[0], pf);
+                        }
+                    fclose(pf);
                 }
             }
-                        /* Render log text into bottom 60 rows */
+            /* Grayscale ring (for VLM fallback / debug) */
+            {
+                uint8_t *dst = cpu_ring[ring_idx % MIRROR_SLOTS];
+                for (int dy = 0; dy < MIRROR_H; dy++) {
+                    int sy = dy * (H / MIRROR_H);
+                    for (int dx = 0; dx < MIRROR_W; dx++) {
+                        int sx = dx * (W / MIRROR_W);
+                        uint8_t *px = src + (sy * W + sx) * 4;
+                        dst[dy * MIRROR_W + dx] = (uint8_t)((px[0] + px[1] + px[2]) / 3);
+                    }
+                }
+            }
+
+            /* RGB ring (for VLM image) */
+            {
+                uint8_t *dst3 = cpu_rgb_ring[ring_idx % MIRROR_SLOTS];
+                for (int dy = 0; dy < MIRROR_H; dy++) {
+                    int sy = dy * (H / MIRROR_H);
+                    for (int dx = 0; dx < MIRROR_W; dx++) {
+                        int sx = dx * (W / MIRROR_W);
+                        const uint8_t *px = src + (sy * W + sx) * 4;
+                        uint8_t *d = dst3 + (dy * MIRROR_W + dx) * 3;
+                        d[0] = px[2]; d[1] = px[1]; d[2] = px[0]; /* BGR for BMP */
+                    }
+                }
+            }
+
+            /* Render log text into bottom 60 rows */
             {
                 char tbuf[512] = {0};
                 FILE *lf = fopen("/tmp/figure8_term.log", "rb");
@@ -845,10 +931,8 @@ int main(int argc, char **argv) {
                     fseek(lf, start, SEEK_SET);
                     int n = (int)fread(tbuf, 1, sz - start, lf);
                     fclose(lf);
-                    /* Strip newlines: pack into a single line buffer */
                     char line[512] = {0};
                     int li = 0;
-                    /* Take last 7 lines, 73 chars each */
                     int line_start = n;
                     int nl_count = 0;
                     for (int ci = n - 1; ci >= 0 && nl_count < 7; ci--) {
@@ -857,11 +941,18 @@ int main(int argc, char **argv) {
                     for (int ci = line_start; ci < n && li < 511; ci++) {
                         if (tbuf[ci] != '\n' && tbuf[ci] != '\r') line[li++] = tbuf[ci];
                     }
-                    render_log_text(src, W, H, line, li);
+                    if (edit_mode) {
+                        char prefix[4100];
+                        snprintf(prefix, sizeof(prefix), "EDIT: %s_", edit_buf);
+                        render_log_text(src, W, H, prefix, (int)strlen(prefix));
+                    } else {
+                        render_log_text(src, W, H, line, li);
+                    }
                 }
             }
             vkUnmapMemory(dev, rb_mem);
-                        /* copy text rows back to out_buf */
+
+            /* Copy text rows from rb_buf back to out_buf */
             {
                 VkDeviceSize off = (VkDeviceSize)(H - 60) * W * 4;
                 VkDeviceSize sz  = (VkDeviceSize)60 * W * 4;
@@ -895,6 +986,7 @@ int main(int argc, char **argv) {
         VkPresentInfoKHR pi = { .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .swapchainCount = 1, .pSwapchains = &swap, .pImageIndices = &imgIdx };
         vkc(pfnQueuePresent(q, &pi));
     }
+
     vkc(vkDeviceWaitIdle(dev));
     vkc(vkDeviceWaitIdle(dev_ovl));
     vkDestroyPipeline(dev, cpipe, NULL);
@@ -906,6 +998,8 @@ int main(int argc, char **argv) {
     vkFreeMemory(dev, play_mem, NULL);
     vkDestroyBuffer(dev, out_buf, NULL);
     vkFreeMemory(dev, out_mem, NULL);
+    vkDestroyBuffer(dev, rb_buf, NULL);
+    vkFreeMemory(dev, rb_mem, NULL);
     vkDestroyBuffer(dev, stage_buf, NULL);
     vkFreeMemory(dev, stage_mem, NULL);
     vkDestroyBuffer(dev, ring_vram, NULL);
@@ -939,7 +1033,4 @@ int main(int argc, char **argv) {
     glfwTerminate();
     free(spv); free(qfps); free(pds); free(scImgs);
     return 0;
-    }
-            // Clear term_win to black (just present a black frame for now)
-
-
+}

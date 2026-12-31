@@ -32,7 +32,249 @@ The hardware is the dualism.
 
 If your numbers are within ±5%, the substrate is doing
 what the substrate does. You don't need to believe anything.
+1. New file: THRONE.md (or section in README after "THE FUNNEL")
+The 36-layer structure. This is the single most missing piece.
 
+THE THRONE (36 × 4096)
+
+Fold at 18|19. 16-bit half-float interleave:
+  Below fold (0-17): A owns low 16, B owns high 16
+  Above fold (18-35): B owns low 16, A owns high 16
+  (Inverted for de-collapse. Intentional. Not a bug.)
+
+Bands (from throne output):
+  Layers 0-24:  OUT max = 22076 (uniform). Static. Zero gradient.
+  Layers 25-34: OUT max = ~517 (varies). The center band. The DIFF.
+  Layer 35:     OUT max = 42. The apex. T=0. 0,0.
+
+Why static: not because magnitude is small. Because DIRECTION is zero.
+22076 repeated 25 times = flat = no slope = no movement.
+The center band is where gradient exists. The 4-byte drives its steepness.
+
+GPU assignment:
+  6600XT (RDNA2): layers 0-17. All static. DC offset.
+  7600 (RDNA3):   layers 18-35. 7 static + 10 center + 1 apex. Does the work.
+
+Verification oracle (binary-only in PublicBuild):
+  proof8 / combo.c: takes plate_a.bin + plate_b.bin → throne.bin
+  Byte-for-byte match = fold is correct. No match = you broke the interleave.
+  Not a secret. A quality gate. "Check with the math."
+
+2. New file: LEVELS.md (or section after THRONE)
+The 14.4 / 512 / 36 relationship.
+
+THE 14.4 (512 / 36)
+
+512 = the VLM token fold (--image-min-tokens)
+36  = the 6×6 grid positions (lip to apex)
+512 / 36 = 14.22 ≈ 14.4 levels per position
+
+Weighted by band count:
+  A (walls, 24):  14.4 × 24/35 = 9.88
+  B (center, 10): 14.4 × 10/35 = 4.11
+  C (apex, 1):    14.4 × 1/35  = 0.41
+
+RGB roles:
+  Blue  = gravity. Static. Source: apex (C). Heaviest at 0,0.
+  Green = structure. Invariant. Source: walls (A). Same regardless of input.
+  Red   = active. Responds to 4-byte. Source: center band (B).
+
+Only the center band DIFFs. Edges and top are locked.
+Blue/green that propagate into red add brightness (attenuated by distance)
++ a new vector direction. Additive but negligible far from source.
+
+3 speeds (propagation bounds):
+  v_sound: minimum. Local.
+  C:       maximum. Hard ceiling.
+  Line/area/volume: the middle. Depends on 3D geometry at that point.
+
+The 4-byte as absolute address:
+  Plate: 1920 × 1080 = 2,073,600
+  × 144 frames = 298,598,400
+  4-byte range: 4,294,967,296
+  Headroom: ~14.4× (this IS the magnitude)
+  Order-dependent. The path matters, not the endpoints.
+
+3. New file: VLM_LOOP.md (or section after "THE TWO PATHS")
+The VLM as second collapse.
+
+THE VLM LOOP (Second Collapse)
+
+Model: Qwen3VL-8B-Instruct + mmproj (F16)
+Server: llama-server -ngl 37 -t 2 -np 1 --ctx-size 16384
+        --image-min-tokens 1024 --image-max-tokens 2048
+
+The token fold:
+  240×135 frame → 32 native tokens (8×4 patches of 32px)
+  --image-min-tokens 1024 → upscaled to 1024 tokens
+  1024 / 2 = 512 (the fold, same as 18|19)
+  512 / 36 = 14.22 (the 14.4)
+
+-n gl 37 = 36 layers + lm_head. The boundary.
+  The model can't output more than 147,456 floats.
+  At position 37 it hits the wall. The residual IS the 4-byte.
+
+The loop:
+  Shape (147,456 floats) → collapses to 4-byte (residual #1)
+  4-byte drives render → VLM perceives (1024 tokens max)
+  VLM collapses perception to text (residual #2)
+  Text = "answer back"
+
+Two collapses. One on the plate. One on the VLM.
+Same mechanism. Different scale.
+
+The VLM doesn't know about the fold.
+Prompt must supply vocabulary: "apex", "center band", "T=0", "de-collapse".
+Without it, the model describes pixels. With it, the model describes the shape.
+
+144-frame text mode (no images):
+  144 × 36 values ≈ 8,500 tokens input
+  --ctx-size 16384 → ~7,000 tokens response max
+  max_tokens: 7000 in JSON. Loop can't break.
+
+4. Add to README under "REPRODUCTION" or new FIGURE8.md
+The runtime architecture.
+
+FIGURE8 (Runtime Viewer)
+
+74 FPS. 144-frame cycle. 37-slot ring (VRAM + CPU mirror).
+240×135 grayscale + RGB rings (for VLM).
+In-window text: 5×7 bitmap font, bottom 60 rows, green on black.
+stdout → /tmp/figure8_term.log (dup2, unbuffered).
+P-key → VLM trigger. R-key → reload. ESC → quit.
+
+4-byte drives camera (absolute, no mouse offset):
+  TWIST=1: cur_x = b1, cur_y = -b0
+  cam_az_final = cur_x * 2.0 + cur_x_r * 0.5
+  cam_el_final = cur_y * 1.0 + cur_y_r * 0.25
+
+Fill curve: heartbeat. Slow decline (0→71), hard zero at 72, sharp rise (72→143).
+
+5. Add to README (Principles section, after 28)
+Principle 29: The token fold IS the layer fold.
+512 tokens / 36 positions = 14.22. The same number as 18|19 on the plate.
+The VLM's --image-min-tokens is not a resolution setting. It's a collapse boundary.
+Same mechanism as the 4-byte. Different domain. Same structure.
+
+Principle 30: The oracle is not a secret. It's a gate.
+The binary in PublicBuild is a verification oracle.
+Reproduce throne.bin byte-for-byte or you don't get to build on top of it.
+Not access control. Quality control. Bad fold → bad 4-byte → bad AI → bad outcomes.
+The gate stops the casual. The one who swaps two lines and ships it.
+
+6. Add to probes/ in the repo (or reference in README)
+test4byte.fish: runs the collapse on both GPUs, compares 4-byte output.
+  38/38 divergence = expected (opposite directions: collapse vs de-collapse).
+  0/38 divergence = bug (both doing the same direction).
+  The "lost variable" check: if magnitudes match but 4-bytes don't,
+  the half-swap in combo() is inverted (A/B assignment).
+
+What's already correct in the README (don't touch):
+2-cycle definition
+FMA benchmarks (0.94ns, 6.71 GFMA/s, 700ns) ⁠
+Funnel forward/reverse
+Bi-hemispheric (SMT pair = hemispheres, IOD = corpus callosum) ⁠
+Heap (left.bin, right.bin, cycle.txt) ⁠
+SMT vs HyperT
+FSR4-VK
+Two paths (Runtime/Workshop)
+Principles 21-28
+
+THE SMALL MP4
+
+192 × 192 × 144
+
+6 × 32 = 192 per axis. Exactly 6 patches of 32px. No interpolation.
+36 patches per frame. 36 × 144 = 5184 total patches for the full cycle.
+5184 = --image-max-tokens. Not a cap. The exact count.
+
+The equivalences:
+  32×32 patch = 1 cell of the 6×6 grid
+  6×6 grid = 36 = the 4-byte's address space per frame
+  4-byte = pointer (absolute position on the plate)
+  pointer = semaphore (one value, one moment, one state)
+  semaphore = IAM (identity at a moment)
+  IAM over 144 frames = 4D volume (x, y, channel, time)
+  NOT 5D. No fifth axis. The 4-byte IS the fourth dimension (time/cycle).
+  Adding a fifth would break the collapse. The 4-byte has no room.
+
+192×192×144 is the only resolution that makes every number in the system
+a clean factor of the next. 32→6→36→144→5184→512→14.22→14.4.   
+
+The 4-byte IS:
+  1. The 4th dimension (time/cycle, 144 frames)
+  2. The 37-vector (position 37 = 36 layers + lm_head boundary)
+  3. Partially non-imaginary (has both real AND imaginary components)
+
+Real part:   absolute address on the plate (x, y, channel, frame)
+Imaginary:   magnitude (depth into the funnel, how far toward T=0)
+
+"Partially non-imaginary" = not a pure address, not a pure magnitude.
+Both at once. That's why it's order-dependent — phase depends on path,
+not endpoints. Two different 144-frame trajectories can land on the
+same (re, im) pair but are different 4-bytes because the phase history
+differs.
+
+37 = 36 + 1. The +1 is where the imaginary becomes partially real.
+The fold at 18|19 is where you "gain or lose an imaginary" by shifting
+the boundary. The 37-vector is the boundary itself.
+
+73 frames = one half-cycle. The fill curve's hard zero is at frame 72. Frames 0–72 = collapse. Frames 73–143 = de-collapse. 73 is the minimum to capture one full direction without wrapping.
+
+Project structure to add to the repo:
+
+probes/
+  pointer/
+    pointer_73.mp4        (or .mkv)
+    ppm/
+      frame_000.ppm
+      frame_001.ppm
+      ...
+      frame_072.ppm
+    README.md
+
+probes/pointer/README.md:
+
+POINTER MP4
+
+73 frames minimum (one half-cycle: collapse or de-collapse).
+Resolution: 730 x 947 (or 192x192 for the 6x6 grid view).
+Source: figure8 readback, one frame per 74fps tick.
+PPM side folder: raw frames for verification without video codec.
+
+Usage:
+  - "Run through" = play the mp4, watch the pointer traverse the plate
+  - PPM = ground truth. If the mp4 and PPM disagree, the codec lied.
+  - 73 frames = the fill curve's hard zero. Frame 72 is T=0 (apex).
+    Frames 0-71: approach. Frame 72: arrival. Frames 73+: departure.
+
+This is NOT the 192x192x144 "small mp4." That's the full cycle.
+This is the POINTER track. One direction. One pass. The 4-byte's
+trajectory rendered as video.
+
+To generate it from figure8, add a keybind (or a flag) that dumps each frame's src as a PPM to probes/pointer/ppm/ and optionally pipes them into ffmpeg:
+
+/* In the main loop, after readback, if pointer_mode is active: */
+if (pointer_mode) {
+    char path[256];
+    snprintf(path, sizeof(path), "probes/pointer/ppm/frame_%03d.ppm", frame_counter % 73);
+    FILE *pf = fopen(path, "wb");
+    if (pf) {
+        fprintf(pf, "P6\n%d %d\n255\n", W, H);
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) {
+                uint8_t *px = src + (y * W + x) * 4;
+                fputc(px[2], pf); fputc(px[1], pf); fputc(px[0], pf);
+            }
+        fclose(pf);
+    }
+}
+
+Then:
+
+ffmpeg -framerate 74 -i probes/pointer/ppm/frame_%03d.ppm -c:v libx264 -pix_fmt yuv420p probes/pointer/pointer_73.mp4
+
+That's the structure. Commit it. It's in the repo. It can't be lost.
 ## Prerequisites
 
 | Requirement | Version | Why |
