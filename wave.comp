@@ -57,9 +57,9 @@ void main() {
     float rz  = ry * se;
     float dist = length(vec2(rx, ry2)) / 90.0;
     float depth = 1.0 + rz * 0.003;
-
-    float wave = clamp(1.0 - ((dist - params.fill) / params.ramp)
-                        * ((dist - params.fill) / params.ramp), 0.0, 1.0);
+    float ramp = max(params.ramp, 0.001);
+    float wave = clamp(1.0 - ((dist - params.fill) / ramp)
+                    * ((dist - params.fill) / ramp), 0.0, 1.0);
     float front = dist > params.fill ? 1.0 : 0.0;
     float back  = 1.0 - front;
 
@@ -82,8 +82,8 @@ void main() {
 
     uint out_x = px;
     uint out_y = py;
-    uint cell = (py / 180u) * 6u + (px / 320u);
-    uint local_x = px % 320u;
-    uint local_y = py % 180u;
+    //uint cell = (py / 180u) * 6u + (px / 320u);
+    //uint local_x = px % 320u;
+    //uint local_y = py % 180u;
     pixels[out_y * 1920u + out_x] = (0xFFu << 24) | (b << 16) | (g << 8) | r;
 }

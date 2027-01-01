@@ -125,7 +125,9 @@ echo "pre-flight OK"
 echo ""
 echo "── COMPILE ──"
 glslangValidator -V -o right/right.comp.spv right/right.comp 2>/dev/null
-glslangValidator -V -o wave.comp.spv wave.comp 2>/dev/null
+if test wave.comp -nt wave.comp.spv
+    glslangValidator -V -o wave.comp.spv wave.comp 2>/dev/null
+end
 glslangValidator -V -o wave_funnel.comp.spv wave_funnel.comp 2>/dev/null
 glslangValidator -V -o left/left.comp.spv left/left.comp 2>/dev/null
 echo "compile OK"
