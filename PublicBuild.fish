@@ -188,6 +188,9 @@ end
 # ── RIGHT ──
 echo ""
 echo "── RIGHT ──"
+if set -l f wave_*.ppm
+    rm -f $f
+end
 if test $DEBUG -eq 1
     ./right/right 2>&1 | grep -E "^(GPU|Using|SUM|RIGHT)"
 else
