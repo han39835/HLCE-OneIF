@@ -177,7 +177,7 @@ if test $DEBUG -eq 1
 else
     ./camera 2>/dev/null
 end
-if test -f "wave_0000.ppm"
+if test -f "funnel/funnel_0000.ppm"
     echo "2D OK (144 frames)"
 else
     echo "2D FAILED"
@@ -226,14 +226,14 @@ echo "── PANEL ──"
 echo "panel OK"
 
 # ── GUI ──
-echo ""
-echo "── GUI ──"
-if test -f "exhibit/gui.py"
-    python3 exhibit/gui.py 2>/dev/null
-    echo "GUI OK"
-else
-    echo "GUI: skipped (no exhibit/gui.py)"
-end
+echo "── RENDER ──"
+python3 -c "
+import sys, os
+sys.path.insert(0, 'exhibit')
+from gui import run_pipeline
+run_pipeline()
+"
+echo "RENDER OK"
 
 # ── SUMMARY ──
 echo ""
@@ -260,7 +260,7 @@ else
 end
 echo ""
 echo "  outputs:"
-echo "    wave_0000..0143.ppm    (2D render)"
+echo "    funnel_0000..0143.ppm  (2D render)"
 echo "    funnel_0000..0143.ppm  (sphere render)"
 echo "    angle_a/b/c.ppm        (panel angles)"
 echo "    cycle.txt              (4-byte)"
