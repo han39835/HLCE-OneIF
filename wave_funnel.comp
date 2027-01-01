@@ -14,7 +14,11 @@ layout(set=0, binding=1) writeonly buffer Output { uint pixels[]; };
 
 void main() {
     int x = int(gl_GlobalInvocationID.x) + int(pc.offset_x);
-    if (x < 0 || x >= 1920) { pixels[gl_GlobalInvocationID.y * 1920u + gl_GlobalInvocationID.x] = (0xFFu << 24) | (0x14u << 16) | (0x08u << 8) | 0x05u; return; }
+    if (x < 0 || x >= 1920) {
+        pixels[gl_GlobalInvocationID.y * 1920u + gl_GlobalInvocationID.x] =
+            (0xFFu << 24) | (0x14u << 16) | (0x08u << 8) | 0x05u;
+        return;
+    }
     uint y = gl_GlobalInvocationID.y;
     float u = float(y) / 1079.0 * 2.0 - 1.0 + 0.3;
     float v = float(x) / 1919.0 * 2.0 - 1.0;
@@ -33,7 +37,8 @@ void main() {
     float max_r = pc.fill * 0.55;
     float abs_r = abs(r);
     if (abs_r > max_r) {
-        pixels[y * 1920u + uint(x)] = (0xFFu << 24) | (0x14u << 16) | (0x08u << 8) | 0x05u;
+        pixels[y * 1920u + uint(x)] =
+            (0xFFu << 24) | (0x14u << 16) | (0x08u << 8) | 0x05u;
         return;
     }
 
@@ -49,21 +54,51 @@ void main() {
     float norm = fract(val);
     float t = pc.frame / 144.0;
     float fq = step(0.5, fract(norm * 4.0));
-    float red_b   = (0.1 + 0.9 * t) * (0.5 + 0.5 * fq);
-    float green_b = (1.0 - abs(t - 0.5) * 2.0) * norm * (0.3 + 0.7 * fq);
-    float blue_b  = t * norm * (0.3 + 0.7 * fq);
 
-    vec3 color = vec3(red_b, green_b, blue_b);
-    color *= (0.7 + 0.3 * norm);
-    float shade = 1.0 - abs_r * 0.7;
-    shade = clamp(shade, 0.2, 1.0);
-    color *= shade;
+    // === RADIAL ESCAPE GRADIENT ===
+    // d = 0 at center (deepest in well), d = 1 at escape boundary
+    float d = abs_r / max(max_r, 0.001);
+
+    vec3 c_olive  = vec3(0.50, 0.50, 0.10);  // center: deepest
+    vec3 c_orange = vec3(0.90, 0.50, 0.10);  // warm
+    vec3 c_red    = vec3(0.80, 0.10, 0.10);  // hot
+    vec3 c_pink   = vec3(0.80, 0.30, 0.50);  // transition
+    vec3 c_navy   = vec3(0.10, 0.10, 0.50);  // deep cool
+    vec3 c_cyan   = vec3(0.30, 0.70, 0.80);  // pale blue
+    vec3 c_green  = vec3(0.20, 0.70, 0.20);  // mid
+    vec3 c_gray   = vec3(0.50, 0.50, 0.50);  // escaped
+
+    vec3 grad;
+    if      (d < 0.10) grad = mix(c_olive,  c_orange, d / 0.10);
+    else if (d < 0.25) grad = mix(c_orange, c_red,    (d - 0.10) / 0.15);
+    else if (d < 0.40) grad = mix(c_red,    c_pink,   (d - 0.25) / 0.15);
+    else if (d < 0.55) grad = mix(c_pink,   c_navy,   (d - 0.40) / 0.15);
+    else if (d < 0.70) grad = mix(c_navy,   c_cyan,   (d - 0.55) / 0.15);
+    else if (d < 0.85) grad = mix(c_cyan,   c_green,  (d - 0.70) / 0.15);
+    else if (d < 0.95) grad = mix(c_green,  c_gray,   (d - 0.85) / 0.10);
+    else               grad = c_gray;
+
+    // Plate magnitude modulates brightness (the "data" signal)
+    grad *= (0.3 + 0.7 * norm);
+
+    // Binary 2-cycle gate
+    grad *= (0.5 + 0.5 * fq);
+
+    // Time modulation (subtle — the V-envelope still breathes)
+    float env = 1.0 - abs(t - 0.5) * 2.0;  // 0 at edges, 1 at center (frame 72)
+    grad *= (0.7 + 0.3 * env);
+
+    // Rim: bright edge at the escape boundary
     float rim = 1.0 - smoothstep(max_r - 0.04, max_r, abs_r);
-    color = mix(color * 0.6, color, rim);
-    color += vec3(0.05, 0.08, 0.15) * (1.0 - rim) * 0.5;
+    grad = mix(grad * 0.6, grad, rim);
 
-    uint rr = uint(clamp(color.r, 0.0, 1.0) * 255.0);
-    uint gg = uint(clamp(color.g, 0.0, 1.0) * 255.0);
-    uint bb = uint(clamp(color.b, 0.0, 1.0) * 255.0);
+    // Slight cool tint on the escaped side
+    grad += vec3(0.02, 0.03, 0.05) * (1.0 - rim) * 0.3;
+
+    vec3 color = clamp(grad, 0.0, 1.0);
+
+    uint rr = uint(color.r * 255.0);
+    uint gg = uint(color.g * 255.0);
+    uint bb = uint(color.b * 255.0);
     pixels[y * 1920u + uint(x)] = (0xFFu << 24) | (bb << 16) | (gg << 8) | rr;
 }

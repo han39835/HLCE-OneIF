@@ -82,6 +82,21 @@ the paraboloid's quadratic depth mapping. The plate modulates it.
 The IOD crossing is the corpus callosum. The 4-byte is the thought.
 The "thus far" set is memory. The VLM is a passenger one level below.
 
+### 9.3 The Funnel (Model)
+
+The 3D render is bounded between c and v_sound ± small edge.
+The plate (147,456 floats) is the memory address space, mapped
+to all known possible 3×3×3 = 27 configurations.
+
+The 2-cycle is REAL vs I: two traversals of the same plate.
+cam_el > 0 → REAL (paraboloid, quadratic depth).
+cam_el ≤ 0 → I (plane, linear depth).
+
+11×144 PPM extraction (Dec 31, 2026):
+2D envelope is V-shaped (fill schedule). r = -0.63 vs teardrop
+curve — expected (different projections of the 4D object).
+The V is the 2D shadow of the 4D teardrop. Consistent.   
+
 ### The Escape Envelope (Model)
 
 The RGB encodes **escape distance from a 2-cycle attractor**. The plate
@@ -192,7 +207,7 @@ same 4-byte with a different plate).
 
 ## THE SHADER (wave_funnel.comp)
 
-```glsl
+glsl
 #version 450
 layout(push_constant) uniform PC {
     float fill;       // controls max_r (the "breathing")

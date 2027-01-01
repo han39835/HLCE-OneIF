@@ -119,7 +119,7 @@ int main(int argc, char **argv) {
     int single = 0;
     float cam_az = 0.0f, cam_el = 0.0f;
     const char *out_path = "orbit.ppm";
-        int mode_funnel = 0;
+        int mode_funnel = 1;
     int frame_override = -1;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--single") == 0) single = 1;
