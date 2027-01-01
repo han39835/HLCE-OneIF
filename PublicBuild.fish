@@ -225,14 +225,18 @@ echo "── PANEL ──"
 ./camera --single --az 2 --el 0 --out angle_c.ppm 2>/dev/null
 echo "panel OK"
 
-# ── GUI ──
+# ── RENDER ──
 echo ""
-echo "── GUI ──"
-if test -f "exhibit/gui.py"
-    python3 exhibit/gui.py 2>/dev/null
-    echo "GUI OK"
+echo "── RENDER ──"
+# Render 144 frames (replaces gui.py "HIT RENDER ALL")
+if test -f camera && test -f wave_funnel.comp.spv
+    ./camera --az 0 --el 1.25 2>/dev/null
+    if test -d funnel
+        (cd funnel && ffmpeg -y -framerate 10 -i funnel_%04d.ppm -c:v libx264 -pix_fmt yuv420p wave_funnel.mp4 2>/dev/null)
+    end
+    echo "RENDER: 144 frames + wave_funnel.mp4"
 else
-    echo "GUI: skipped (no exhibit/gui.py)"
+    echo "RENDER: skipped (no camera or shader)"
 end
 
 # ── SUMMARY ──
