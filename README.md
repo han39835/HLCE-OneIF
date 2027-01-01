@@ -132,8 +132,6 @@ frames 0 and 143 (edge). The VLM reports it as "sine wave" at 240×135
 display resolution — a V and a half-sine are indistinguishable at that
 resolution.
 
-### Teardrop Hypothesis (FALSIFIED, Dec 31, 2026)
-
 **Hypothesis:** The loop traces `R(t) = sin(t)·sin²(t/2)`. 4-byte = cusp.
 
 **Test:** 11×144 PPM extraction. Pearson r against analytic teardrop:
