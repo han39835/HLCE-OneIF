@@ -1,74 +1,73 @@
-c and v_sound bound all reals in 3D. The M-m reading (bounded area between two speed quadratics on a 1/r² funnel) is the geometric expression of this. The cusp is where they converge. The belly is where they're maximally separated. This is the physical bound. The 700ns is the hardware bound. They're the same constraint at different scales.	New §2 (after the 93,000ns section), or fold into §9.3 as a formal statement
-2	Boundary positions are -1 and 37 only. No other position is a valid vector math location. No 4-byte is stored there. The value (2², √2², 2+2) is valid whether imaginary or not. The operation is 3D vector math, not 2D, not scalar. Not "true in 3D" — valid in 3D. Not static — useful over t=0→t=1.	§4 (Bi-Hemispheric) or a new subsection under the Funnel
-3	The THRONE is one load (6.5 GB). Plate A and Plate B are two traversals of the same loaded state. Not two loads. Not two allocations. The layer order is the only thing that changes. VRAM footprint is 6.5 GB, not 13.	§4.3 (The Heap) — rewrite to make this explicit
-4	Token=0 must not land on the collapse side at the 4-byte boundary. This is a constraint on the traversal, not on the data. It's what keeps the 5050 at the centerline.	§5 (Test Graph) or §3 (Funnel) as a boundary condition
-5	The decollapse fiber has ~10⁹ valid options for a given 4-byte. The non-uniqueness is not "sometimes different." It's "structurally ~1 billion different plates for the same input." The period-6 orbit samples 6 of those 1 billion. The orbit is bounded because the boundary math at -1/37 has a finite set of valid configurations per 4-byte.	§10 (Decollapse) — replace the "kernel is ~2^147000 dimensional" hand-wave with this
+### 9.3 The Escape Envelope (Model)
 
-cat >> ~/bin/thesis/CurrentModel_testing.txt << 'DONE'
+The RGB encodes **escape distance from a 2-cycle attractor**. The plate
+(147,456 floats) is one dataset traversed two ways:
 
-§15. VLM INDEPENDENT OBSERVER (Dec 21, 2026)
+| State | Condition | Depth mapping | Traversal |
+|---|---|---|---|
+| Spin up (collapse) | `cam_el > 0` | `z = 2r² − 1` (quadratic) | Real |
+| Spin down (decollapse) | `cam_el ≤ 0` | `z = u·ca − v·sa·0.3` (linear) | Imaginary |
 
-Model: Qwen3-VL-8B-Instruct-Q4_K_M (local, temp=0)
-Input: vlm_3page.png + exhibit_center.png
-Duration: ~35 min (cold start, 2 images)
+Both states sample the **same plate values** (`norm = fract(val)`). The
+2-cycle changes the traversal geometry, not the data. The "REALS line up"
+because it's one plate, two paths.
 
-Q: "Describe the STRUCTURE only. (1) How many rows and columns of tiles?
-    (2) How many rows are bright vs dark?"
-A: "(1) 6 rows, 6 columns  (2) 3 bright rows, 3 dark rows"
+**Per-pixel encoding:**
 
-Q: "Look ONLY at the top row... If you connect the OUTER EDGE of each
-    circle with a smooth line, what shape does that line make?"
-A: "Sine wave"
+| Channel | Formula | Encodes |
+|---|---|---|
+| RED | `(0.1 + 0.9t)·(0.5 + 0.5·fq)` | Time position × 2-cycle state |
+| GREEN | `(1 − |2t−1|)·norm·(0.3+0.7·fq)` | V-envelope × plate magnitude |
+| BLUE | `t·norm·(0.3+0.7·fq)` | Accumulated escape × plate magnitude |
 
-Both answers independent of any context about the system. The VLM had
-zero information about 5050, teardrop, collapse, or the thesis.
-It read pixels and reported structure.
-DONE
+Where:
+- `t = frame / 144` (position in cycle)
+- `fq = step(0.5, fract(norm·4))` (binary 2-cycle gate)
+- `norm = fract(plate[lyr][py][px])` (plate magnitude)
+- `max_r = fill · 0.55` (escape boundary — "event horizon")
+- `shade = 1 − abs_r·0.7` (deeper in well = darker)
+- `rim = 1 − smoothstep(max_r−0.04, max_r, abs_r)` (bright edge at boundary)
 
-_______________________________________________________________________________________________________________________________________________________________
-VLM (Qwen3-VL-8B, local, temp=0) independently identifies the temporal envelope of the ring radius as sinusoidal. This confirms the analytic curve (1+cos(t))/2 used in the wave shader. The 3D shape obtained by revolving this 2D profile around its axis is the teardrop/spindle. The VLM's "sine wave" answer is the 2D cross-section; the teardrop is the 3D solid of revolution.
+**The V-envelope:** `1 − |2t − 1|` peaks at frame 72 (cusp), zero at
+frames 0 and 143 (edge). This is the "breathing." The VLM reports it as
+"sine wave" at 240×135 display resolution — a V and a half-sine are
+indistinguishable at that resolution.
 
-Addendum: Teardrop Bounded Area (Model)
-Claim: The collapse/decollapse loop traces the 2D teardrop curve R(t) = sin(t)·sin²(t/2) when viewed from −Z. The 4-byte is the cusp at (0,0). Two blades = collapse + decollapse.
+### 9.3a Teardrop Hypothesis (FALSIFIED, Dec 31, 2026)
 
-Status: ASSUMED. Not yet proven from data.
+**Hypothesis:** The collapse/decollapse loop traces the 2D teardrop curve
+`R(t) = sin(t)·sin²(t/2)`. The 4-byte is the cusp. Two blades = collapse +
+decollapse.
 
-Why it's a model, not a finding:
+**Test:** 11×144 PPM extraction. For each tail layer (L25–L35), extract
+the outermost bright-pixel radius per frame. Compute Pearson correlation
+against the analytic teardrop.
 
-The 3-speed fill in wave.comp is piecewise linear (4 segments), not the smooth teardrop. It's an approximation of the profile.
-The 11 tail layers (25–35) have real variation. The other 25 layers are near-flat. So only 11 of 36 layers can "sit on" the shape.
-The proof (what would make it FOUND):
+**Result:**
 
-Extract the fill-edge position per frame for each of the 11 tail layers from the 144 PPMs. That gives you an 11 × 144 matrix of (frame, edge_radius) pairs. Plot all 11 curves on top of the analytic teardrop. If the 11 curves converge onto the teardrop outline (within tolerance), the shape is confirmed from data, not from the shader's fill schedule.
+| Layer | r | Interpretation |
+|---|---|---|
+| L25 | -0.009 | No shape |
+| L26 | -0.627 | Anti-correlated |
+| L27 | -0.628 | Anti-correlated |
+| L28 | -0.277 | Weak anti |
+| L29 | 0.000 | Flat (no bright pixels) |
+| L30 | 0.000 | Flat |
+| L31 | -0.087 | No shape |
+| L32 | -0.570 | Anti-correlated |
+| L33 | -0.627 | Anti-correlated |
+| L34 | -0.190 | Weak anti |
+| L35 | 0.000 | Flat |
 
-Concretely:
+**Verdict:** The edge radius follows the fill schedule (V-shape), not the
+teardrop. The negative correlations confirm anti-phase with the teardrop's
+positive lobe. The teardrop is a **target model**, not a confirmed shape.
 
-For each frame f (0..143):
-  For each tail layer L (25..35):
-    Read wave_0NNN.ppm
-    Find the brightest ring radius in tile L
-    Record (f, r_L)
+**What survives:** The 2-cycle (sign of `cam_el`), the substrate divergence
+(Test 0), the period-6 orbit, the escape envelope encoding. All independent
+of the teardrop hypothesis.
 
-Plot: r_L vs f, overlaid with sin(t)sin²(t/2) scaled to [0,1]
-
-If the 11 curves are parallel and bounded by the teardrop → proven. If they're scattered → the shape is an artifact of the fill schedule, not the data.
-
-What goes in the addendum:
-
-Item	Status
-Teardrop as bounded area of M−m on gravity funnel	Model (geometric)
-4-byte = cusp at (0,0), singular	Model (information-theoretic)
-Two blades = collapse + decollapse, shared cusp	Model (5050)
-11 tail layers trace the outline	To be tested (PPM extraction)
-Piecewise-linear fill ≈ teardrop	Verified by construction (4 segments approximate the curve)
-VLM confirms "teardrop" / "propeller" / "two-lobed"	To be tested (mp4 → VLM)
-
-Priority: This is your #1 proof because it's the most falsifiable claim. If the 11 curves don't trace the teardrop, the whole shape framing collapses and you know before you build on it. If they do, everything else (period, 5050, "speed of knowns") has a geometric substrate to attach to.
-
-What to add to the repo now:
-
-funnel_3d.png (you already have it)
-The teardrop equation + your M−m derivation
-The 11×144 extraction script (write it today, run it against the existing PPMs)
-This addendum text
-The extraction script is the blocker. Want me to draft it (Python, reads PPMs, finds edge radius per tile)?
+**What this demonstrates:** The test framework discriminates. A shape
+hypothesis was proposed, tested against data, and falsified. The VLM
+"sine wave" observation is recontextualized: it reports the V-envelope at
+display resolution, not a teardrop profile.   
