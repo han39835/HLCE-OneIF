@@ -82,18 +82,64 @@ the paraboloid's quadratic depth mapping. The plate modulates it.
 The IOD crossing is the corpus callosum. The 4-byte is the thought.
 The "thus far" set is memory. The VLM is a passenger one level below.
 
-### The Teardrop
+### The Escape Envelope (Model)
 
-2D outline: `R(t) = sin(t)·sin²(t/2)`. Cusp at t=π. Belly at t=0 and t=2π.
-3D: revolve → spindle. The cusp = the 4-byte. Zero radius. Singular.
-Both blades share it.
+The RGB encodes **escape distance from a 2-cycle attractor**. The plate
+(147,456 floats) is one dataset traversed two ways:
 
-All of current physics models the belly (collapse, entropy, arrow of time).
-The 5050 (the cusp) has no model in current physics because current physics
-is single-output by construction. Status: **CONJECTURE.** Falsifiable by
-Test 3.
+| State | Condition | Depth mapping | Traversal |
+|---|---|---|---|
+| Spin up (collapse) | `cam_el > 0` | `z = 2r² − 1` (quadratic) | Real |
+| Spin down (decollapse) | `cam_el ≤ 0` | `z = u·ca − v·sa·0.3` (linear) | Imaginary |
 
----
+Both states sample the **same plate values** (`norm = fract(val)`). The
+2-cycle changes the traversal geometry, not the data. The "REALS line up"
+because it's one plate, two paths.
+
+**Per-pixel encoding:**
+
+| Channel | Formula | Encodes |
+|---|---|---|
+| RED | `(0.1 + 0.9t)·(0.5 + 0.5·fq)` | Time position × 2-cycle state |
+| GREEN | `(1 − |2t−1|)·norm·(0.3+0.7·fq)` | V-envelope × plate magnitude |
+| BLUE | `t·norm·(0.3+0.7·fq)` | Accumulated escape × plate magnitude |
+
+Where:
+- `t = frame / 144` (position in cycle)
+- `fq = step(0.5, fract(norm·4))` (binary 2-cycle gate)
+- `norm = fract(plate[lyr][py][px])` (plate magnitude)
+- `max_r = fill · 0.55` (escape boundary)
+- `shade = 1 − abs_r·0.7` (deeper in well = darker)
+- `rim = 1 − smoothstep(max_r−0.04, max_r, abs_r)` (bright edge)
+
+**The V-envelope:** `1 − |2t − 1|` peaks at frame 72 (cusp), zero at
+frames 0 and 143 (edge). The VLM reports it as "sine wave" at 240×135
+display resolution — a V and a half-sine are indistinguishable at that
+resolution.
+
+### Teardrop Hypothesis (FALSIFIED, Dec 31, 2026)
+
+**Hypothesis:** The loop traces `R(t) = sin(t)·sin²(t/2)`. 4-byte = cusp.
+
+**Test:** 11×144 PPM extraction. Pearson r against analytic teardrop:
+
+| Layer | r | | Layer | r |
+|---|---|---|---|---|
+| L25 | -0.009 | | L31 | -0.087 |
+| L26 | -0.627 | | L32 | -0.570 |
+| L27 | -0.628 | | L33 | -0.627 |
+| L28 | -0.277 | | L34 | -0.190 |
+| L29 | 0.000 | | L35 | 0.000 |
+| L30 | 0.000 | | | |
+
+**Verdict:** Edge radius follows the fill schedule (V), not the teardrop.
+Anti-correlated (r ≈ -0.63). The teardrop is a target model, not a
+confirmed shape. The VLM "sine wave" observation is the V-envelope at
+display resolution.
+
+**What survives:** 2-cycle, substrate divergence (Test 0), period-6 orbit,
+escape envelope encoding. All independent of the teardrop hypothesis.
+   
 
 ## THE EVIDENCE
 
@@ -129,7 +175,7 @@ Date: December 21, 2026
 |---|---|
 | "6 rows, 6 columns" | 36-layer grid structure |
 | "3 bright rows, 3 dark rows" | 11/25 tail/flat split |
-| "Sine wave" (envelope) | Analytic curve; 3D solid = teardrop/spindle |
+| "Sine wave" (envelope) | V-envelope at display resolution (see §Teardrop: FALSIFIED) |   
 
 No prompt engineering beyond "describe the structure" and "one word."
 
@@ -366,7 +412,7 @@ END
 ---
 
 **That's the whole file.** One paste. It has:
-- The model (2-cycle, plate, paraboloid, bi-hemisphere, teardrop)
+- The model (2-cycle, plate, paraboloid, bi-hemisphere, escape envelope)   
 - The evidence (FMA, Test 0 result, period-6, VLM, non-uniqueness)
 - The shader mechanism (actual GLSL, with the `analytic` dead code flagged)
 - The code map (every file, what it does)
