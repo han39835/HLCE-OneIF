@@ -20,8 +20,10 @@ A Hardware-Native Bi-Hemispheric Architecture for Persistent Computation
 
 ./figure8 -f 74 this would be "ideally" your VRR for both cards in ADHOC non linear
 
-Press P in figure8 E to edit 
-Sending concurrent P will keep context forever so keep that in mind without clearing it.
+Press P in ./figure8 - E to edit - it will NARROW to collapse without collapsing
+
+Sending concurrent Q's with P will make the hyper-shape more detailed over time.
+
 
 ## HEADLINE RESULT (Test 0 — Substrate Divergence, 2026-12-27)
 
