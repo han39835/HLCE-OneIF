@@ -3,7 +3,7 @@
 echo "=== fresh8: clone + verify from scratch ==="
 
 set -l T (mktemp -d)
-echo "cloning to $T/fig8..."git clone --quiet https://github.com/han39835/Hardware-level-consciousness-emulation $T/fig8; or begin; echo "FAIL: clone failed. Check network."; rm -rf $T; exit 1; end
+echo "cloning to $T/fig8..."git clone https://github.com/han39835/HLCE-OneIF $T/fig8; or begin; echo "FAIL: clone failed. Check network."; rm -rf $T; exit 1; end
 cd $T/fig8
 
 echo "files:"
@@ -12,6 +12,7 @@ ls
 echo ""
 echo "running --diverge..."echo ""
 fish PublicBuild.fish --diverge
+fish buildall.fish --diverge
 set -l rc $status
 
 cd /
