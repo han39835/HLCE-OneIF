@@ -15,6 +15,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <vulkan/vulkan.h>
+#include <math.h>
 
 static uint32_t *load_spv(const char *path, size_t *out_size) {
     FILE *f = fopen(path, "rb");
@@ -189,9 +190,15 @@ int main(void) {
 
     /* Result buffer (host-visible, 4 bytes) */
     VkBuffer rb; VkDeviceMemory rm;
-    mkbuf(dev, &mem, 4,
+    mkbuf(dev, &mem, 256,
           VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &rb, &rm);
+    {
+        float *init;
+        vkMapMemory(dev, rm, 0, 256, 0, (void **)&init);
+        memset(init, 0, 256);
+        vkUnmapMemory(dev, rm);
+    }
 
     /* Descriptor set */
     VkDescriptorSetLayoutBinding bl[2] = {
@@ -216,7 +223,7 @@ int main(void) {
 
     VkDescriptorBufferInfo dbi[2] = {
         { .buffer = fb, .offset = 0, .range = count * 4 },
-        { .buffer = rb, .offset = 0, .range = 4 }
+        { .buffer = rb, .offset = 0, .range = 256 }
     };
     VkWriteDescriptorSet wd[2] = {
         { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = dset, .dstBinding = 0,
@@ -281,9 +288,12 @@ int main(void) {
     vkUnmapMemory(dev, rm);
 
     printf("SUM: %.8f (bits: 0x%08x)\n", sum, sum_bits);
+    if (isnan(sum) || isinf(sum)) {
+        printf("ERROR: NaN/Inf — aborting, not writing\n");
+        return 1;
+    }
     printf("RIGHT 4B: 0x%08x\n", sum_bits);
 
-    /* Write */
     FILE *out = fopen("right_cycle.txt", "wb");
     if (out) { fwrite(&sum_bits, 4, 1, out); fclose(out); }
 
