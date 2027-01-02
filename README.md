@@ -16,7 +16,12 @@ A Hardware-Native Bi-Hemispheric Architecture for Persistent Computation
 > the cusp. The SMT pair is the bi-hemisphere. The IOD crossing is the
 > corpus callosum. All code in this tree. Reproducible on Zen 3 + RDNA2/3.
 
----
+./figure8 is the 3d interactive "thus far" integration of the decollapse/collapse for infinate context loops.
+
+./figure8 -f 74 this would be "ideally" your VRR for both cards in ADHOC non linear
+
+Press P in figure8 E to edit 
+Sending concurrent P will keep context forever so keep that in mind without clearing it.
 
 ## HEADLINE RESULT (Test 0 — Substrate Divergence, 2026-12-27)
 
