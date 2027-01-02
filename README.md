@@ -132,7 +132,6 @@ frames 0 and 143 (edge). The VLM reports it as "sine wave" at 240×135
 display resolution — a V and a half-sine are indistinguishable at that
 resolution.
 
-
 **Hypothesis:** The loop traces `R(t) = sin(t)·sin²(t/2)`. 4-byte = cusp.
 
 **Test:** 11×144 PPM extraction. Pearson r against analytic teardrop:
@@ -165,7 +164,7 @@ Percent of peak (2 pipes x 3.8 GHz): 88%
 SMT asymmetry (T0 vs T1): 1.01x
 Stddev at saturation (AMD SMT): ~700 ns
 Time-slice stddev (Intel, 1 core): 93,000 ns
-Ratio: ~133:2 @ 5050 we are seing 133*4 or 240x2 but we havnt tried minmax yet.
+Ratio: ~133:1
 
 
 The 700ns is the temperature of the singularity. The 93,000ns is the OS
