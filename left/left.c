@@ -102,7 +102,7 @@ int main(void)
     FILE *hf = fopen("plate_hash.bin", "rb");
     if (hf) { fread(&last_plate_hash, 4, 1, hf); fclose(hf); }
 
-    if (plate_hash == last_plate_hash && prev_4b != 0) {
+    if (!getenv("FIG8_FORCE") && plate_hash == last_plate_hash && prev_4b != 0) {
         // PINGPONG: input unchanged, hold the 4-byte
         printf("PINGPONG: input unchanged, holding 0x%08x\n", prev_4b);
         FILE *out = fopen("cycle.txt", "wb");

@@ -1,5 +1,96 @@
 # RIG.md
+# figure8 — Dimension Derivation
 
+## Plate Structure
+
+    147456 floats = 36 × 64 × 64
+
+    | Axis    | Size | Source                          |
+    |---------|------|---------------------------------|
+    | Layers  | 36   | flipbook_6x6 (6×6 tiles of 64)  |
+    | Spatial X | 64 | faceon.ppm (384/6 = 64)        |
+    | Spatial Y | 64 | faceon.ppm (384/6 = 64)        |
+
+    Each layer = 4096 floats = one -b 4096 block.
+    36 layers × 4096 = 147456.
+
+## Ring
+
+    RING_TOTAL = 144 = 4 × 36 (four passes through the layer stack)
+    RING_VRAM  = 144 (144 × 8MB = 1.14GB VRAM)
+    MIRROR_SLOTS = 144
+
+## VLM
+
+    MIRROR_W × MIRROR_H = 240 × 135 (1920/8 × 1080/8)
+    Tokens per frame = 42 (Qwen2-VL patch grid, NOT the min-tokens flag)
+    Max frames at 8192 ctx = (8192 - 23) / 42 = 194
+    144 frames = 6071 prompt tokens (144×42 + 23)
+
+## GPU
+
+    -nlg 37  → fma_bench.c (37 layers fit in 8GB with model)
+    -b 4096  → fma_bench.c (block size = one plate layer)
+    -ub 1024 → update block
+    7600 = engine (compute), 6600XT = overlay (render) → diff_7600dom.txt
+
+## 4-byte Protocol
+
+    cycle.txt (4 bytes) = left_4b
+    right_cycle.txt (4 bytes) = right_4b
+    Expand: 4 bytes → Vec32 (8 floats) → m0,m1,m2,m3 modulate fill/ramp/analytic
+    Source: test4byte.fish, proof8
+
+## Vec32 (8 fields)
+
+    nx, ny, mag, angle, cx, cy, cross, w
+    Source: proof8 (8! = 40320 permutation space)
+
+## Camera
+
+    Mouse → 1920×1080 → cam_az (±4), cam_el (±2)
+    Plate is 64×64 spatial, stretched to 1920×1080 by shader
+    36 layers deep, camera at layer 18 (center)
+
+## Calibration (VLM perception order)
+
+    | Frames | % ring | Perception      | Key phrase                    |
+    |--------|--------|-----------------|-------------------------------|
+    | 5      | 3%     | Binary          | "no change" / "transformation"|
+    | 18     | 12%    | Velocity        | "drift", "flowing"            |
+    | 36     | 25%    | Period          | "pulsing", "expanding"        |
+    | 37     | 26%    | Acceleration    | "narrowing", "speeding up"    |
+    | 72     | 50%    | Trajectory      | "decay", "simplification"     |
+    | 144    | 100%   | Narrative       | "begins as X, becomes Y"      |
+
+## Key Files
+
+    figure8.c              — main viewer (Vulkan + GLFW + VLM thread)
+    wave_funnel.comp.spv   — compute shader (compiled)
+    plate_data.bin         — 147456 floats (36×64×64)
+    cycle.txt              — 4-byte left state
+    right_cycle.txt        — 4-byte right state
+    buildall.fish          — build script
+    logs/vlm_*.txt         — calibration records
+
+## Probes (derivation proofs)
+
+    probes/flipbook_6x6/       → 36 layers
+    probes/radial_144/         → 144 = RING_TOTAL
+    probes/fma_bench.c         → 37 layers, 4096 block
+    probes/diff_7600dom.txt    → GPU split
+    probes/proof8              → Vec32 (8 fields)
+    probes/test4byte.fish      → 4-byte protocol
+    probes/camera.comp.spv     → original shader
+    probes/faceon*.ppm         → 384×384 = 6×64 flat view
+    probes/radial_circle/      → W-shape → concentric rings
+
+## Throwaway
+
+    All .ppm files (intermediate renders)
+    dino.c, figure9.c (superseded)
+    glfw_test (compile test)
+    row36.ppm, fma_output.ppm   
 ## HARDWARE
 
 - 7600 (RDNA3, NAVI33): ENGINE. Does the work. Layers 18–35.

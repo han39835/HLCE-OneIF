@@ -16,9 +16,13 @@ void main() {
 
     uint gx = gl_GlobalInvocationID.x;
     uint gy = gl_GlobalInvocationID.y;
-    uint layer = (gy / 180u) * 6u + (gx / 320u);
-    uint px = gx % 320u;
-    uint py = gy % 180u;
+    int ix = (int)gx - 160;
+    int iy = (int)gy - 90;
+    uint tile_cx = (uint)((ix + 160) / 320);  // wrap-safe
+    uint tile_cy = (uint)((iy + 90) / 180);
+    uint layer = tile_cy * 6u + tile_cx;
+    uint px = (uint)((ix + 320) % 320);
+    uint py = (uint)((iy + 180) % 180);
 
     uint data_x = px * 64u / 320u;
     uint data_y = py * 64u / 180u;

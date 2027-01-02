@@ -289,6 +289,7 @@ int main(void) {
 
     printf("SUM: %.8f (bits: 0x%08x)\n", sum, sum_bits);
     if (isnan(sum) || isinf(sum)) {
+        if (fabsf(sum) > 1e6f) { printf("ERROR: overflow (%.2e) — aborting\n", (double)sum); return 1; }
         printf("ERROR: NaN/Inf — aborting, not writing\n");
         return 1;
     }

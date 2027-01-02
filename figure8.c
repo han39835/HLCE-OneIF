@@ -12,9 +12,12 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <fcntl.h>
+#include <time.h>
 
 static volatile char vlm_status[64] = "";
-static char vlm_response[4096] = {0};
+static char vlm_response[16384] = {0};
+static int vlm_resp_len = 0;
+static char last_answer[4096] = {0};
 static int vlm_scroll = 0;  /* line offset, 0 = bottom */
 static int term_h = 120;     /* panel height, toggled by V key */
 static uint32_t left_4b_global = 0, right_4b_global = 0;
@@ -23,7 +26,21 @@ static volatile int vlm_busy = 0;
 static _Atomic uint32_t vlm_hash = 0;
 static pthread_t vlm_t;
 static volatile int pointer_mode = 0;
-
+static volatile float vlm_target_az = 0.0f, vlm_target_el = 0.0f;
+static volatile int vlm_morph_active = 0;
+static volatile float vlm_morph_t = 0.0f;
+static volatile int vlm_holding = 0;
+static double last_mx_at_press = -1, last_my_at_press = -1;
+static volatile uint32_t vlm_morph_bytes = 0;
+static volatile int vlm_morph_live = 0;
+static uint32_t vlm_seq[32];
+static volatile int vlm_seq_len = 0;
+static volatile int vlm_seq_idx = 0;
+static int vlm_seq_frame = 0;
+static float morph_az[74], morph_el[74];
+static int morph_len = 0, morph_idx = 0;
+static volatile int morph_recording = 0, morph_looping = 0;
+static char log_path[128] = "vlm_log.txt";
 
 #define TWIST 1
 #define W 1920
@@ -34,20 +51,17 @@ static volatile int pointer_mode = 0;
 #define OUT_W (W / 2)
 #define OUT_H (H / 2)
 #define RING_TOTAL 144
-#define RING_VRAM  74
+#define RING_VRAM  144
+#define MIRROR_SLOTS 144
 #define FRAME_SIZE ((VkDeviceSize)W * H * 4)
 #define HALF_SIZE  ((VkDeviceSize)W2 * H * 4)
-
 #define MIRROR_W 240
 #define MIRROR_H 135
 #define MIRROR_FRAME (MIRROR_W * MIRROR_H)
-#define MIRROR_SLOTS 74
 static uint8_t cpu_ring[MIRROR_SLOTS][MIRROR_FRAME];
 #define RGB_FRAME (MIRROR_W * MIRROR_H * 3)
-
 #define VLM_MAX_FRAMES 74
 static volatile int vlm_nframes = 5;  /* -f flag, clamped to what fits */
-
 static uint8_t cpu_rgb_ring[MIRROR_SLOTS][RGB_FRAME];
 static uint32_t ring_hash[MIRROR_SLOTS] = {0};
 /* 8x8 mean grid per frame (64 values, 0-255) for farthest-point selection */
@@ -112,8 +126,7 @@ static char edit_buf[4096] = {0};
 static int edit_len = 0;
 static volatile int edit_mode = 0;
 static volatile int vlm_f0 = 72, vlm_f1 = 36, vlm_f2 = 1;
-static char vlm_prompt[1024] = "These are 5 cross-sections of a 4D object. Describe the spatial structure: center vs edge, radial bands, geometry. Not a sequence.";
-
+static char vlm_prompt[1024] = "What do you see, and what changed since last time? One paragraph.";
 static void cb_cursor(GLFWwindow *w, double x, double y) {
     (void)w; (void)x; (void)y;
     last_mx = x; last_my = y;
@@ -124,6 +137,7 @@ static void cb_mouse(GLFWwindow *w, int b, int a, int m) {
 static void cb_char(GLFWwindow *w, unsigned int codepoint) {
     (void)w;
     if (!edit_mode) return;
+    if (edit_len == 0 && (codepoint == 'e' || codepoint == 'E')) return;
     if (codepoint >= 32 && codepoint < 127 && edit_len < 4095) {
         edit_buf[edit_len++] = (char)codepoint;
     }
@@ -164,9 +178,25 @@ static void cb_scroll(GLFWwindow *w, double xoff, double yoff) {
                 edit_buf[edit_len] = 0;
                 if (edit_buf[0] == 'F' && edit_buf[1] == ':')
                     sscanf(edit_buf + 2, "%d %d %d", &vlm_f0, &vlm_f1, &vlm_f2);
-                else
-                    strncpy(vlm_prompt, edit_buf, sizeof(vlm_prompt) - 1);
-                printf("[edit] applied: %s\n", edit_buf);
+                else {
+                    char *p = edit_buf;
+                    if (*p == 'e' || *p == 'E') p++;
+                    strncpy(vlm_prompt, p, sizeof(vlm_prompt) - 1);
+                    vlm_seq_len = 0;
+                    for (int i = 0; edit_buf[i] && vlm_seq_len < 32; i += 4) {
+                        uint32_t v = 0;
+                        for (int j = 0; j < 4; j++)
+                            v |= (uint32_t)(unsigned char)edit_buf[i+j] << (j*8);
+                        vlm_seq[vlm_seq_len++] = v;
+                    }
+                    if (vlm_seq_len == 0) vlm_seq_len = 1;
+                    vlm_seq_idx = 0;
+                    vlm_seq_frame = 0;
+                    vlm_morph_live = 1;
+                    vlm_morph_active = 0;
+                    vlm_holding = 0;
+                }
+                printf("[edit] applied: %s (%d keyframes)\n", edit_buf, vlm_seq_len);
                 fflush(stdout);
                 edit_len = 0;
             } else if (key == GLFW_KEY_BACKSPACE) {
@@ -175,17 +205,27 @@ static void cb_scroll(GLFWwindow *w, double xoff, double yoff) {
             return;
         }
 
-        if (key == GLFW_KEY_P && !p_busy) dragging = 99;
+        if (key == GLFW_KEY_P) {
+            if (!p_busy) dragging = 99;
+            else printf("[P] busy, ignored\n");
+        }
+        if (key == GLFW_KEY_Q) dragging = 97;
         if (key == GLFW_KEY_R) dragging = 98;
         if (key == GLFW_KEY_E) {
             edit_mode = 1;
-            edit_len = 0;
-            memset(edit_buf, 0, sizeof(edit_buf));
+            edit_len = 1;
+            edit_buf[0] = ' ';
+            memset(edit_buf + 1, 0, sizeof(edit_buf) - 1);
             printf("[edit] type new prompt or F:<f0> <f1> <f2>. Enter=apply, Esc=cancel.\n");
             fflush(stdout);
         }
-        if (key == GLFW_KEY_V) {
-            term_h = (term_h == 120) ? 240 : 120;
+        if (key == GLFW_KEY_LEFT_BRACKET) {
+            if (vlm_nframes > 1) vlm_nframes--;
+            printf("\r[frames] %d\n", vlm_nframes);
+        }
+        if (key == GLFW_KEY_RIGHT_BRACKET) {
+            if (vlm_nframes < 144) vlm_nframes++;
+            printf("\r[frames] %d\n", vlm_nframes);
         }
     }
 
@@ -464,10 +504,20 @@ static void *vlm_thread(void *arg) {
                 "{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/bmp;base64,%s\"}}",
                 b64[i]);
         }
+        char san_prompt[1024]; int sp = 0;
+        for (int i = 0; vlm_prompt[i] && sp < 1023; i++)
+            if (vlm_prompt[i] != '"' && vlm_prompt[i] != '\\' &&
+                vlm_prompt[i] != '\n' && vlm_prompt[i] != '\r' &&
+                vlm_prompt[i] != '\t') san_prompt[sp++] = vlm_prompt[i];
+        san_prompt[sp] = 0;
+
+        char full_text[2048];
+        snprintf(full_text, sizeof(full_text), "%s", san_prompt);
+
         blen += snprintf(body + blen, (size_t)n * 200 * 1024 + 4096 - blen,
             ",{\"type\":\"text\",\"text\":\"%s\"}"
-            "]}],\"max_tokens\":512,\"temperature\":0.1}",
-            vlm_prompt);
+            "]}],\"max_tokens\":512,\"temperature\":0.1,\"cache_prompt\":false}",
+            full_text);
 
         FILE *dbg = fopen("/tmp/vlm_body.json", "w");
         if (dbg) { fwrite(body, 1, blen, dbg); fclose(dbg); }
@@ -518,16 +568,38 @@ static void *vlm_thread(void *arg) {
                     } else { clean[ci++] = s[i]; }
                 }
                 clean[ci] = 0;
-                strncpy(vlm_response, clean, sizeof(vlm_response) - 1);
-                vlm_response[sizeof(vlm_response)-1] = 0;
+                strncpy(last_answer, clean, sizeof(last_answer) - 1);
+                if (vlm_resp_len > 0)
+                    vlm_resp_len += snprintf(vlm_response + vlm_resp_len, sizeof(vlm_response) - vlm_resp_len, "\n\n---\n\n");
+                vlm_resp_len += snprintf(vlm_response + vlm_resp_len, sizeof(vlm_response) - vlm_resp_len, "%s", clean);
+                if (vlm_resp_len >= (int)sizeof(vlm_response) - 1) {
+                    memcpy(vlm_response, vlm_response + 4096, vlm_resp_len - 4096);
+                    vlm_resp_len -= 4096;
+                }
+                vlm_response[vlm_resp_len] = 0;
                 vlm_scroll = 0;
                 snprintf((char*)vlm_status, 64, "DONE (%d chars, %d frames)", (int)strlen(clean), n);
                 printf("[vlm] %d frames: %s\n", n, clean);
                 fflush(stdout);
                 FILE *lf = fopen("/tmp/figure8_term.log", "a");
                 if (lf) { fprintf(lf, "[vlm] %d frames: %s\n", n, clean); fclose(lf); }
+                FILE *logf = fopen(log_path, "a");
+                if (logf) {
+                    fprintf(logf, "\n=== Q: %s\n=== A:\n%s\n", full_text, clean);
+                    fclose(logf);
+                }
                 uint32_t h = 0; for (int i = 0; clean[i]; i++) h = h*31 + (unsigned char)clean[i];
                 vlm_hash = h;
+                Vec32 vh = expand_4b(vlm_hash, 0);
+                vlm_target_az = vh.cx * 2.0f * 4.0f;
+                vlm_target_el = vh.cy * 2.0f * 2.0f;
+                vlm_morph_active = 1;
+                vlm_morph_t = 0.0f;
+                vlm_holding = 0;
+                vlm_morph_live = 1;
+                vlm_morph_bytes = vlm_hash;
+                last_mx_at_press = last_mx;
+                last_my_at_press = last_my;
             } else { printf("[vlm] no content\n"); snprintf((char*)vlm_status, 64, "ERROR: no response"); }
         } else {
             close(fd);
@@ -554,6 +626,15 @@ int main(int argc, char **argv) {
         else if (strncmp(argv[i], "-d2", 3) == 0 && i + 1 < argc)
             ovl_flag = atoi(argv[++i]);
     }
+
+    mkdir("logs", 0755);
+    {
+        time_t t = time(NULL);
+        struct tm *lt = localtime(&t);
+        snprintf(log_path, sizeof(log_path), "logs/vlm_%04d%02d%02d_%02d%02d.txt",
+            lt->tm_year+1900, lt->tm_mon+1, lt->tm_mday, lt->tm_hour, lt->tm_min);
+    }
+
     printf("dino - live compute viewer (split: 6600|7600)\n");
 
     if (!glfwInit()) { fprintf(stderr, "glfwInit failed\n"); return 1; }
@@ -957,6 +1038,10 @@ int main(int argc, char **argv) {
         last_t = now;
 
         glfwPollEvents();
+        glfwSetWindowTitle(win, last_answer[0] ? last_answer : "figure8 — P to ask");
+        glfwSetWindowTitle(win, vlm_busy ? "figure8 - THINKING..." : "figure8");
+        if (vlm_busy) glfwSetWindowTitle(win, "THINKING");
+        else glfwSetWindowTitle(win, last_answer[0] ? "GOT ANSWER" : "IDLE — press P");
         int frame = frame_counter % 144;
         frame_counter++;
 
@@ -979,9 +1064,33 @@ int main(int argc, char **argv) {
             }
 
            /* === 4-byte drives camera as 2D pan position === */
+        float cam_az_final = 0.0f, cam_el_final = 0.0f;
+        if (vlm_holding) {
+            if (last_mx != last_mx_at_press || last_my != last_my_at_press) {
+                vlm_holding = 0;
+            } else {
+                cam_az_final = vlm_target_az;
+                cam_el_final = vlm_target_el;
+            }
+        }
+        if (!vlm_holding) {
+            cam_az_final = ((float)last_my / 1080.0f - 0.5f) * 4.0f;
+            cam_el_final = ((float)last_mx / 1920.0f - 0.5f) * 4.0f;
+        }
+        if (vlm_morph_active) {
+            vlm_morph_t += 1.0f / 72.0f;
+            if (vlm_morph_t >= 1.0f) {
+                vlm_morph_t = 0.0f;
+            }
+                        // In the mouse handler, before computing cam_el_final:
+           printf("el=%.4f\n", cam_el_final);
+           int adjusted_my = last_my + 80;  // 80px up to compensate
+            cam_el_final = ((float)adjusted_my / 1080.0f - 0.5f) * 4.0f;
+            cam_el_final += 0.0f;
+            cam_az_final += (vlm_target_az - cam_az_final) * vlm_morph_t;
+            cam_el_final += (vlm_target_el - cam_el_final) * vlm_morph_t;
 
-        float cam_az_final = ((float)last_mx / 1920.0f - 0.5f) * 8.0f;
-        float cam_el_final = ((float)last_my / 1080.0f - 0.5f) * 4.0f;
+        }
 
         /* === Fill curve === */
         int shape_frame = (frame + 73) % 144;
@@ -1000,7 +1109,13 @@ int main(int argc, char **argv) {
         }
         float t = (float)shape_frame / 144.0f * PI;
         float analytic = 1.0f - 2.0f * fabsf(sinf(t) * sinf(t * 0.5f) * sinf(t * 0.5f));
-
+        if (dragging == 97) {
+            dragging = 0;
+            vlm_holding = 0;
+            vlm_morph_active = 0;
+            vlm_morph_live = 0;
+            printf("[key] Q: released\n");
+        }
         /* === P-key === */
         if (dragging == 99) {
             dragging = 0;
@@ -1016,7 +1131,20 @@ int main(int argc, char **argv) {
 
         /* === Dispatch === */
         /* === Dispatch === */
-        float pd_drv[8] = { fill, (float)shape_frame, 0.04f, 0.0f, analytic,
+        float m0, m1, m2, m3;
+        if (vlm_morph_live) {
+            m0 = (float)((vlm_morph_bytes >> 0) & 0xFF) / 255.0f;
+            m1 = (float)((vlm_morph_bytes >> 8) & 0xFF) / 255.0f;
+            m2 = (float)((vlm_morph_bytes >> 16) & 0xFF) / 255.0f;
+            m3 = (float)((vlm_morph_bytes >> 24) & 0xFF) / 255.0f;
+        } else {
+            m0 = m1 = m2 = m3 = 0.0f;
+        }
+        float tm = (float)shape_frame / 144.0f;
+        float fill_mod = fill * (1.0f + 0.5f * m0 * sinf(6.28318f * tm * (1.0f + 2.0f * m1)));
+        float ramp_mod = 0.04f * (1.0f + m2);
+        float analytic_mod = analytic * (1.0f + 0.3f * m3 * sinf(6.28318f * tm * (0.5f + m2)));
+        float pd_drv[8] = { fill_mod, (float)shape_frame, ramp_mod, 0.0f, analytic_mod,
                             cam_az_final, cam_el_final, 0.0f };
 
         vkc(vkResetCommandPool(dev, cp, 0));
@@ -1084,17 +1212,22 @@ int main(int argc, char **argv) {
                 ring_hash[ring_idx % MIRROR_SLOTS] = diff;
             }
 
-            if (vlm_trigger || vlm_busy || vlm_response[0] || edit_mode) {
-                char display[4096];
+            if (1) {
+                char display[8192];
                 if (edit_mode) {
                     snprintf(display, sizeof(display), "EDIT: %s_", edit_buf);
-                } else if (vlm_status[0] && !vlm_response[0]) {
-                    snprintf(display, sizeof(display), "%s", vlm_status);
-                } else if (vlm_response[0]) {
-                    strncpy(display, vlm_response, sizeof(display) - 1);
-                    display[sizeof(display)-1] = 0;
+                } else if (vlm_busy) {
+                    snprintf(display, sizeof(display),
+                        "P=ask E=edit Q=rel V=exp [%d frames]\nTHINKING...\nQ: %s\nA: %s",
+                        vlm_nframes, vlm_prompt, last_answer);
+                } else if (last_answer[0]) {
+                    snprintf(display, sizeof(display),
+                        "P=ask E=edit Q=rel V=exp [%d frames]\nQ: %s\nA: %s",
+                        vlm_nframes, vlm_prompt, last_answer);
                 } else {
-                    snprintf(display, sizeof(display), "P=ask  E=edit  V=expand  scroll=up/down");
+                    snprintf(display, sizeof(display),
+                        "P=ask E=edit Q=rel V=exp [%d frames]\nQ: %s",
+                        vlm_nframes, vlm_prompt);
                 }
                 render_log_text(src, W, H, display, (int)strlen(display));
                 vkUnmapMemory(dev, rb_mem);
